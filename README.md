@@ -1,0 +1,100 @@
+# 网课代下单商城
+
+FastAPI + 原生 HTML 的小项目：前端只跟本项目通信，上游 API 的 uid/key 由后端注入。
+
+设计说明见 [docs/design.md](docs/design.md)，上游接口见 [docs/api.md](docs/api.md)，支付接口见 [docs/pay.md](docs/pay.md)。
+
+## 目录
+
+```
+app.py           入口：python app.py 启动
+server/
+  config.py      dotenv 配置
+  db.py          SQLAlchemy engine / Session
+  models.py      products / orders / payments
+  schemas.py     请求体模型
+  upstream.py    上游 get / add / chadan
+  payment.py     支付签名、跳转链接、回调验签、查单
+  api.py         业务接口 + admin 接口
+  notify.py      /pay/notify、/pay/return
+alembic/         迁移（启动时自动 upgrade head）
+static/          index.html / result.html / admin.html
+scripts/         冒烟测试（smoke.py）
+```
+
+## 启动
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate          # Windows
+pip install -r requirements.txt
+
+copy .env.example .env          # 填上游 uid/key、支付 pid/key、ADMIN_PASSWORD
+.venv/Scripts/python.exe app.py
+```
+
+打开 http://localhost:8000 。
+
+管理页：http://localhost:8000/admin.html?pwd=你的密码
+
+## 流程
+
+1. 首页选商品 → 填学校/账号/密码 → 查询课程（后端转发上游 `act=get`）
+2. 勾选课程 → 提交订单（本地生成 `unpaid` 订单）
+3. 结果页发起支付：后端签名后返回 `submit.php` 链接，前端跳转
+4. 支付成功：支付平台回调 `/pay/notify` → 验签 → 标记已付 → 调上游 `act=add`
+5. 回跳 `/pay/return` → `/result.html?order=xxx`，结果页每 2s 轮询查单
+
+查单规则：
+
+- 上游订单全部为 2/3（已完成/已取消）→ 直接返回本地快照，不再请求上游
+- 已提交但未终态 → 调上游 `act=chadan` 同步进度并回写
+- 未支付 → 兜底查支付平台订单，已付则补做「标记已付 + 上游下单」（回调不通时也能完成）
+- 失败 → 直接返回错误信息
+
+## 数据库
+
+SQLite，三张表：
+
+- `products`：商品（含上游平台 ID `platform_cid`、单价）
+- `orders`：订单快照（课程 JSON、上游订单快照 JSON、状态 `unpaid/paid/submitted/failed`）
+- `payments`：支付记录（每次发起支付一条，`out_trade_no` 唯一）
+
+改表后：
+
+```bash
+.venv/Scripts/python.exe -m alembic revision --autogenerate -m "描述"
+.venv/Scripts/python.exe -m alembic upgrade head
+```
+
+迁移文件自动按 `0001_xxx.py`、`0002_xxx.py` 顺序编号（在 `alembic/env.py` 里实现），无需手填 revision。新目录为空时从 `0001` 开始。
+
+服务启动时也会自动 `upgrade head`。
+
+## 冒烟测试
+
+```bash
+.venv/Scripts/python.exe scripts/smoke.py
+```
+
+不依赖真实上游，覆盖：商品增删、密码校验、查询、下单、签名、回调验签、幂等回调、查单同步、回跳、回调丢失兜底。
+
+## 上游商品辅助脚本
+
+```bash
+# 查看上游分类和商品（cid 即商品表里的 platform_cid）
+.venv/Scripts/python.exe scripts/upstream_items.py
+.venv/Scripts/python.exe scripts/upstream_items.py --fenlei 5 --json
+
+# 把上游商品批量导入/更新到 products 表（默认只预览）
+.venv/Scripts/python.exe scripts/import_products.py
+.venv/Scripts/python.exe scripts/import_products.py --write
+```
+
+导入按 `platform_cid` 匹配：已存在则更新名称、单价、描述，不存在则新增，不会删除已有商品；上游下架的商品会跳过。
+
+## 注意
+
+- 上游要求请求 IP 白名单，本地调不通上游时先查这个。
+- 支付回调需要公网可达的 `PUBLIC_BASE_URL`；本地开发可用内网穿透，或依赖结果页的查单兜底。
+- 按项目约定不考虑安全性：网课密码明文存储、admin 密码走 query 参数。

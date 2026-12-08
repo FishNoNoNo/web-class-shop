@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>商品管理</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #fff;
+      --line: #e5e7eb;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 24px 16px 60px; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .grid { display: grid; gap: 10px; }
+    .grid.two { grid-template-columns: 1fr 1fr; }
+    .grid.three { grid-template-columns: 2fr 1fr 1fr; }
+    label.field { display: block; }
+    label.field span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    input[type=text], input[type=number] {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+      background: #fff;
+    }
+    input:focus { outline: 2px solid #bfdbfe; border-color: var(--primary); }
+    button {
+      font: inherit;
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 16px;
+      background: var(--primary);
+      color: #fff;
+      cursor: pointer;
+    }
+    button:hover { background: var(--primary-dark); }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    button.danger { background: #fef2f2; color: var(--danger); }
+    button.danger:hover { background: #fee2e2; }
+    button.ghost { background: #eef2ff; color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; font-size: 13px; }
+    td.muted { color: var(--muted); }
+    .actions { display: flex; gap: 6px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    [hidden] { display: none !important; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translate(-50%, 20px);
+      background: #111827;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: .2s;
+      max-width: 90vw;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.error { background: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>商品管理</h1>
+
+    <div class="panel" id="login-panel" hidden>
+      <h2>输入管理密码</h2>
+      <form class="grid" id="login-form">
+        <label class="field"><span>密码</span><input type="text" id="login-pwd"></label>
+        <div><button type="submit">进入</button></div>
+      </form>
+      <p class="muted">密码会带在地址栏 ?pwd= 中</p>
+    </div>
+
+    <div id="content" hidden>
+      <div class="panel">
+        <h2 id="form-title">新增商品</h2>
+        <form class="grid" id="product-form">
+          <div class="grid three">
+            <label class="field"><span>商品名</span><input type="text" id="f-name" required></label>
+            <label class="field"><span>上游平台 ID</span><input type="text" id="f-cid" required></label>
+            <label class="field"><span>单价（元）</span><input type="number" id="f-price" min="0" step="0.01" required></label>
+          </div>
+          <label class="field"><span>描述</span><input type="text" id="f-desc"></label>
+          <div class="actions">
+            <button type="submit" id="save-btn">保存</button>
+            <button type="button" class="ghost" id="cancel-btn" hidden>取消编辑</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h2>商品列表</h2>
+        <table>
+          <thead>
+            <tr><th>ID</th><th>商品名</th><th>平台</th><th>单价</th><th>状态</th><th></th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    let pwd = params.get("pwd") || "";
+    let editingId = null;
+    const $ = (id) => document.getElementById(id);
+
+    function toast(msg, ok = true) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = `toast show ${ok ? "" : "error"}`;
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => (el.className = "toast"), 3000);
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function api(path, options = {}) {
+      const sep = path.includes("?") ? "&" : "?";
+      const resp = await fetch(`${path}${sep}pwd=${encodeURIComponent(pwd)}`, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || "请求失败");
+      return data;
+    }
+
+    function showLogin() {
+      $("login-panel").hidden = false;
+      $("content").hidden = true;
+      $("login-pwd").value = pwd;
+      $("login-pwd").focus();
+    }
+
+    async function boot() {
+      if (!pwd) return showLogin();
+      try {
+        await loadList();
+        $("login-panel").hidden = true;
+        $("content").hidden = false;
+      } catch (err) {
+        toast(err.message, false);
+        showLogin();
+      }
+    }
+
+    async function loadList() {
+      const list = await api("/api/admin/products");
+      $("rows").innerHTML = list
+        .map(
+          (p) => `
+          <tr>
+            <td>${p.id}</td>
+            <td>${escapeHtml(p.name)}</td>
+            <td>${escapeHtml(p.platform_cid)}</td>
+            <td>￥${(p.price_cents / 100).toFixed(2)}</td>
+            <td>${p.enabled ? "上架" : "下架"}</td>
+            <td class="actions">
+              <button class="ghost" data-edit="${p.id}">编辑</button>
+              <button class="ghost" data-toggle="${p.id}">${p.enabled ? "下架" : "上架"}</button>
+              <button class="danger" data-del="${p.id}">删除</button>
+            </td>
+          </tr>`
+        )
+        .join("");
+      window.__products = list;
+      $("rows").querySelectorAll("[data-edit]").forEach((btn) => {
+        btn.onclick = () => startEdit(Number(btn.dataset.edit));
+      });
+      $("rows").querySelectorAll("[data-toggle]").forEach((btn) => {
+        btn.onclick = () => toggle(Number(btn.dataset.toggle));
+      });
+      $("rows").querySelectorAll("[data-del]").forEach((btn) => {
+        btn.onclick = () => remove(Number(btn.dataset.del));
+      });
+    }
+
+    function startEdit(id) {
+      const p = (window.__products || []).find((x) => x.id === id);
+      if (!p) return;
+      editingId = id;
+      $("form-title").textContent = `编辑商品 #${id}`;
+      $("f-name").value = p.name;
+      $("f-cid").value = p.platform_cid;
+      $("f-price").value = (p.price_cents / 100).toFixed(2);
+      $("f-desc").value = p.description;
+      $("cancel-btn").hidden = false;
+      $("save-btn").textContent = "保存修改";
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function resetForm() {
+      editingId = null;
+      $("form-title").textContent = "新增商品";
+      $("product-form").reset();
+      $("cancel-btn").hidden = true;
+      $("save-btn").textContent = "保存";
+    }
+
+    async function save(event) {
+      event.preventDefault();
+      const body = {
+        name: $("f-name").value.trim(),
+        platform_cid: $("f-cid").value.trim(),
+        price_cents: Math.round(Number($("f-price").value) * 100),
+        description: $("f-desc").value.trim(),
+        enabled: true,
+      };
+      if (editingId) {
+        const old = (window.__products || []).find((x) => x.id === editingId);
+        body.enabled = old ? old.enabled : true;
+      }
+      try {
+        if (editingId) {
+          await api(`/api/admin/products/${editingId}`, { method: "PUT", body: JSON.stringify(body) });
+          toast("已保存");
+        } else {
+          await api("/api/admin/products", { method: "POST", body: JSON.stringify(body) });
+          toast("已新增");
+        }
+        resetForm();
+        await loadList();
+      } catch (err) {
+        toast(err.message, false);
+      }
+    }
+
+    async function toggle(id) {
+      const p = (window.__products || []).find((x) => x.id === id);
+      if (!p) return;
+      try {
+        await api(`/api/admin/products/${id}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            name: p.name,
+            platform_cid: p.platform_cid,
+            price_cents: p.price_cents,
+            description: p.description,
+            enabled: !p.enabled,
+          }),
+        });
+        await loadList();
+      } catch (err) {
+        toast(err.message, false);
+      }
+    }
+
+    async function remove(id) {
+      if (!confirm(`确认删除商品 #${id}？`)) return;
+      try {
+        await api(`/api/admin/products/${id}`, { method: "DELETE" });
+        toast("已删除");
+        await loadList();
+      } catch (err) {
+        toast(err.message, false);
+      }
+    }
+
+    $("login-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      pwd = $("login-pwd").value;
+      const url = new URL(location.href);
+      url.searchParams.set("pwd", pwd);
+      history.replaceState(null, "", url);
+      boot();
+    });
+    $("product-form").addEventListener("submit", save);
+    $("cancel-btn").addEventListener("click", resetForm);
+
+    boot();
+  </script>
+</body>
+</html>

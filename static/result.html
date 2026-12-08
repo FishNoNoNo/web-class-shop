@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>订单结果</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #fff;
+      --line: #e5e7eb;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --success: #16a34a;
+      --danger: #dc2626;
+      --warn: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 60px; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .status { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+    .status.unpaid { color: var(--warn); }
+    .status.paid, .status.submitted { color: var(--primary); }
+    .status.done { color: var(--success); }
+    .status.failed { color: var(--danger); }
+    .kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; margin: 14px 0; font-size: 14px; }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; word-break: break-all; }
+    .courses { margin: 0; padding-left: 18px; font-size: 14px; }
+    .upstream { margin-top: 14px; font-size: 13px; }
+    .upstream-item {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .upstream-item b { font-weight: 600; }
+    .tag {
+      display: inline-block;
+      font-size: 12px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: var(--primary);
+      margin-left: 6px;
+    }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    button {
+      font: inherit;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 18px;
+      background: var(--primary);
+      color: #fff;
+      cursor: pointer;
+    }
+    button:hover { background: var(--primary-dark); }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    button.ghost { background: #eef2ff; color: var(--primary); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translate(-50%, 20px);
+      background: #111827;
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: .2s;
+      max-width: 90vw;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.error { background: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>订单结果</h1>
+    <div class="panel" id="panel">
+      <div class="status" id="status">加载中…</div>
+      <p class="muted" id="message"></p>
+
+      <dl class="kv" id="info"></dl>
+
+      <div>
+        <div class="muted">已选课程</div>
+        <ul class="courses" id="courses"></ul>
+      </div>
+
+      <div class="upstream" id="upstream"></div>
+
+      <div class="actions" id="actions"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const orderId = params.get("order");
+    const $ = (id) => document.getElementById(id);
+    let pollTimer = null;
+    let lastStatus = "";
+
+    const STATUS_TEXT = {
+      unpaid: "待支付",
+      paid: "已支付，正在提交上游…",
+      submitted: "已提交，处理中",
+      failed: "下单失败",
+    };
+
+    function toast(msg, ok = true) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = `toast show ${ok ? "" : "error"}`;
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => (el.className = "toast"), 3000);
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function render(order) {
+      const upstream = order.upstream_orders || [];
+      const allDone = upstream.length && upstream.every((u) => ["2", "3"].includes(String(u.status)));
+      const statusKey = allDone ? "done" : order.status;
+
+      const el = $("status");
+      el.className = `status ${statusKey}`;
+      el.textContent = allDone
+        ? (upstream.every((u) => String(u.status) === "2") ? "全部已完成" : "已完成（含取消）")
+        : STATUS_TEXT[order.status] || order.status;
+      $("message").textContent = order.message || "";
+
+      $("info").innerHTML = `
+        <dt>订单号</dt><dd>${escapeHtml(order.order_id)}</dd>
+        <dt>商品</dt><dd>${escapeHtml(order.product_name)}</dd>
+        <dt>学校</dt><dd>${escapeHtml(order.school)}</dd>
+        <dt>账号</dt><dd>${escapeHtml(order.account)}</dd>
+        <dt>金额</dt><dd>￥${escapeHtml(order.amount)}</dd>
+      `;
+
+      $("courses").innerHTML = (order.courses || [])
+        .map((c) => `<li>${escapeHtml(c.name)}</li>`)
+        .join("");
+
+      $("upstream").innerHTML = upstream.length
+        ? `<div class="muted" style="margin-bottom:6px">上游订单进度</div>` +
+          upstream
+            .map((u) => {
+              const done = ["2", "3"].includes(String(u.status));
+              return `
+              <div class="upstream-item">
+                <b>#${escapeHtml(u.id)}</b>
+                ${done ? `<span class="tag">${String(u.status) === "2" ? "已完成" : "已取消"}</span>` : ""}
+                <div class="muted">${escapeHtml(u.kcname || "")}</div>
+                <div>${escapeHtml(u.process || "等待上游处理…")}</div>
+                ${u.remarks ? `<div class="muted">备注：${escapeHtml(u.remarks)}</div>` : ""}
+              </div>`;
+            })
+            .join("")
+        : "";
+
+      renderActions(order, allDone);
+      lastStatus = order.status;
+    }
+
+    function renderActions(order, allDone) {
+      const box = $("actions");
+      box.innerHTML = "";
+      if (order.status === "unpaid") {
+        for (const [type, label] of [["alipay", "支付宝支付"], ["wxpay", "微信支付"]]) {
+          const btn = document.createElement("button");
+          btn.textContent = label;
+          btn.onclick = () => pay(type, btn);
+          box.appendChild(btn);
+        }
+        const refresh = document.createElement("button");
+        refresh.className = "ghost";
+        refresh.textContent = "我已完成支付";
+        refresh.onclick = () => refreshOrder(true);
+        box.appendChild(refresh);
+      }
+      if (allDone || order.status === "failed") {
+        const back = document.createElement("a");
+        back.href = "/";
+        back.innerHTML = '<button class="ghost">返回首页</button>';
+        box.appendChild(back);
+      }
+    }
+
+    async function pay(type, btn) {
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`/api/orders/${orderId}/pay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pay_type: type }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "发起支付失败");
+        location.href = data.pay_url;
+      } catch (err) {
+        toast(err.message, false);
+        btn.disabled = false;
+      }
+    }
+
+    function stopPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+    }
+
+    function schedulePoll(order) {
+      stopPolling();
+      const upstream = order.upstream_orders || [];
+      const allDone = upstream.length > 0 && upstream.every((u) => ["2", "3"].includes(String(u.status)));
+      if (order.status === "failed" || allDone) return;
+      pollTimer = setInterval(() => refreshOrder(false), 2000);
+    }
+
+    async function refreshOrder(manual) {
+      try {
+        const resp = await fetch(`/api/orders/${orderId}`);
+        if (!resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          throw new Error(data.detail || "订单不存在");
+        }
+        const order = await resp.json();
+        render(order);
+        schedulePoll(order);
+        if (manual) toast("已刷新");
+      } catch (err) {
+        toast(err.message, false);
+        stopPolling();
+      }
+    }
+
+    if (!orderId) {
+      $("status").textContent = "缺少订单号";
+    } else {
+      refreshOrder(false);
+    }
+  </script>
+</body>
+</html>
