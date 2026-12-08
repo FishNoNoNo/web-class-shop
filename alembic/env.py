@@ -18,7 +18,7 @@ target_metadata = Base.metadata
 VERSIONS_DIR = Path(__file__).resolve().parent / "versions"
 
 
-def next_rev_id() -> str:
+def next_rev_id():
     """迁移文件名用 0001、0002… 顺序编号。"""
     ids = []
     for file in VERSIONS_DIR.glob("*.py"):
@@ -35,7 +35,7 @@ def process_revision_directives(ctx, revision, directives):
         directives[0].rev_id = next_rev_id()
 
 
-def run_migrations_offline() -> None:
+def run_migrations_offline():
     context.configure(
         url=settings.database_uri,
         target_metadata=target_metadata,
@@ -47,7 +47,7 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def run_migrations_online() -> None:
+def run_migrations_online():
     engine = create_engine(settings.database_uri)
     with engine.connect() as connection:
         context.configure(

@@ -21,8 +21,8 @@ os.environ["PAY_KEY"] = "testkey"
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from server import payment, upstream  # noqa: E402
 from app import app  # noqa: E402
+from server import payment, upstream  # noqa: E402
 
 state = {"uploads": 0}
 
@@ -31,37 +31,61 @@ def step(name: str) -> None:
     print(f"\n=== {name} ===")
 
 
-upstream.query_courses = lambda **kw: {
-    "courses": [{"name": "大学英语", "id": "1001"}, {"name": "高等数学", "id": "1002"}],
-    "userinfo": "测试大学 张三 testuser",
-}
-
-
-def fake_create_orders(**kw):
-    state["uploads"] += 1
-    assert kw["kcname"] == "大学英语"
-    assert kw["kcid"] == "1001"
-    return ["U10001"]
-
-
-upstream.create_orders = fake_create_orders
-
-upstream.query_orders = lambda **kw: [
-    {
-        "id": "U10001",
-        "kcname": "大学英语",
-        "status": "1",
-        "process": "学习中",
-        "remarks": "",
+# act=get 的真实返回：code=200，课程在 data 数组里
+async def fake_query_courses(**kw):
+    return {
+        "code": 200,
+        "msg": "查询成功 用时:0.001秒",
+        "userName": "测试大学_张三",
+        "data": [
+            {"id": "1001|12|34", "name": "[1] 大学英语♬测试·大学", "kcjs": ""},
+            {"id": "1002|56|78", "name": "[2] 高等数学♬测试·大学", "kcjs": ""},
+        ],
+        "userinfo": "测试大学 张三 testuser",
     }
-]
 
-payment.query_payment = lambda out_trade_no: {
-    "code": 1,
-    "status": 1,
-    "money": "5.00",
-    "trade_no": "P999",
-}
+
+async def fake_create_orders(**kw):
+    state["uploads"] += 1
+    assert kw["kcname"] == "[1] 大学英语♬测试·大学"
+    assert kw["kcid"] == "1001|12|34"
+    return {"code": 0, "msg": "提交成功", "id": "U10001"}
+
+
+# act=chadan 的原始样子
+async def fake_query_orders(username: str = "", order_id: str = ""):
+    return {
+        "code": 1,
+        "msg": "查询成功",
+        "data": [
+            {
+                "id": "U10001",
+                "ptname": "测试平台",
+                "school": "测试大学",
+                "name": "张三",
+                "user": "testuser",
+                "kcname": "大学英语",
+                "addtime": "2026-12-08 20:00:00",
+                "courseStartTime": "",
+                "courseEndTime": "",
+                "examStartTime": "",
+                "examEndTime": "",
+                "status": "已交费",
+                "process": "学习中",
+                "remarks": "",
+            }
+        ],
+    }
+
+
+async def fake_query_payment(out_trade_no: str):
+    return {"code": 1, "status": 1, "money": "5.00", "trade_no": "P999"}
+
+
+upstream.query_courses = fake_query_courses
+upstream.create_orders = fake_create_orders
+upstream.query_orders = fake_query_orders
+payment.query_payment = fake_query_payment
 
 
 def main() -> None:
@@ -89,14 +113,21 @@ def main() -> None:
         print(products)
         assert products[0]["name"] == "测试平台"
 
-        step("查询课程")
+        step("查询课程（原样透传）")
         r = client.post(
             "/api/query",
             json={"product_id": product_id, "school": "测试大学", "account": "testuser", "password": "pw"},
         )
         print(r.status_code, r.json())
+        body = r.json()
+        assert body["code"] == 200
+        assert body["data"][0]["id"] == "1001|12|34"
+        assert body["userName"] == "测试大学_张三"
+        assert "用时" in body["msg"]
+        assert "courses" not in body
 
-        step("下单")
+        step("下单（课程对象原样带上）")
+        course = {"id": "1001|12|34", "name": "[1] 大学英语♬测试·大学", "kcjs": ""}
         r = client.post(
             "/api/orders",
             json={
@@ -104,15 +135,17 @@ def main() -> None:
                 "school": "测试大学",
                 "account": "testuser",
                 "password": "pw",
-                "courses": [{"name": "大学英语", "id": "1001"}],
+                "courses": [course],
             },
         )
         print(r.status_code, r.json())
         order_id = r.json()["order_id"]
         assert r.json()["amount_cents"] == 500
 
-        step("查单（未支付，无支付记录 → 不查平台）")
-        print(client.get(f"/api/orders/{order_id}").json())
+        step("查单（课程对象原样保存）")
+        saved = client.get(f"/api/orders/{order_id}").json()
+        assert saved["courses"] == [course], saved["courses"]
+        print(saved["courses"])
 
         step("发起支付")
         r = client.post(f"/api/orders/{order_id}/pay", json={"pay_type": "alipay"})
@@ -150,11 +183,13 @@ def main() -> None:
         print(r.status_code, r.text)
         assert state["uploads"] == 1
 
-        step("查单（已提交，同步上游）")
+        step("查单（已提交，上游原始对象透出）")
         order = client.get(f"/api/orders/{order_id}").json()
         print(order)
         assert order["status"] == "submitted"
+        assert order["upstream_add"] == {"code": 0, "msg": "提交成功", "id": "U10001"}
         assert order["upstream_orders"][0]["process"] == "学习中"
+        assert order["upstream_orders"][0]["status"] == "已交费"
 
         step("return 跳转")
         r = client.get(
@@ -172,7 +207,7 @@ def main() -> None:
                 "school": "测试大学",
                 "account": "testuser",
                 "password": "pw",
-                "courses": [{"name": "大学英语", "id": "1001"}],
+                "courses": [{"id": "1001|12|34", "name": "[1] 大学英语♬测试·大学", "kcjs": ""}],
             },
         )
         order_id2 = r.json()["order_id"]

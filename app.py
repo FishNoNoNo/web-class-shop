@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from server.api import router as api_router
 from server.config import BASE_DIR
+from server.db import engine
 from server.notify import router as notify_router
 
 logging.basicConfig(level=logging.INFO)
@@ -27,6 +28,7 @@ def run_migrations() -> None:
 async def lifespan(_: FastAPI):
     run_migrations()
     yield
+    await engine.dispose()
 
 
 app = FastAPI(title="网课代下单", lifespan=lifespan)

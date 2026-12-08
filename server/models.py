@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -34,7 +34,18 @@ class Order(Base):
     courses: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     amount_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="unpaid", index=True)
-    upstream_orders: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # 上游 add 原始返回，原样保存
+    upstream_add: Mapped[dict] = mapped_column(
+        JSON, nullable=False, default=dict, server_default=text("'{}'")
+    )
+    # add 返回的上游订单 ID，用于从 chadan 结果里挑出本单
+    upstream_ids: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
+    # 上游 chadan 返回的原始订单对象，原样保存
+    upstream_orders: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
     message: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

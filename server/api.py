@@ -4,7 +4,6 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from . import payment, upstream
 from .config import settings
@@ -18,23 +17,23 @@ router = APIRouter(prefix="/api")
 # ---------- 工具 ----------
 
 
-def _product(db: Session, product_id: int) -> Product:
-    product = db.get(Product, product_id)
+async def _product(db, product_id):
+    product = await db.get(Product, product_id)
     if not product or not product.enabled:
         raise HTTPException(404, "商品不存在或已下架")
     return product
 
 
-def _money(cents: int) -> str:
+def _money(cents):
     return f"{cents / 100:.2f}"
 
 
-def _new_order_id() -> str:
+def _new_order_id():
     suffix = "".join(random.choices(string.digits, k=6))
     return f"S{datetime.now():%Y%m%d%H%M%S}{suffix}"
 
 
-def _check_course_names(courses: list) -> None:
+def _check_course_names(courses):
     for c in courses:
         if not c.name.strip():
             raise HTTPException(400, "课程名称不能为空")
@@ -42,29 +41,35 @@ def _check_course_names(courses: list) -> None:
             raise HTTPException(400, f"课程「{c.name}」含英文逗号，无法下单")
 
 
-def _require_admin(pwd: str = Query(default="")) -> None:
+def _require_admin(pwd: str = Query(default="")):
     if not settings.admin_password or pwd != settings.admin_password:
         raise HTTPException(401, "密码错误")
+
+
+def is_finished(item):
+    """上游 status 可能是数字 2/3，也可能是「已完成」「已取消」这类文字。"""
+    status = str(item.get("status", "")).strip()
+    return status in ("2", "3") or "完成" in status or "取消" in status
 
 
 # ---------- 订单流程（notify 也复用） ----------
 
 
-def mark_paid(order: Order) -> None:
+def mark_paid(order):
     if order.status in ("paid", "submitted"):
         return
     order.status = "paid"
     order.paid_at = order.paid_at or datetime.now()
 
 
-def submit_upstream(db: Session, order: Order) -> None:
+async def submit_upstream(db, order):
     """调上游 add。已 submitted 直接跳过；failed 不自动重试。"""
     if order.status != "paid":
         return
     names = ",".join(c["name"] for c in order.courses)
     ids = ",".join(c.get("id", "") for c in order.courses if c.get("id"))
     try:
-        upstream_ids = upstream.create_orders(
+        result = await upstream.create_orders(
             platform=order.platform_cid,
             school=order.school,
             user=order.account,
@@ -76,96 +81,94 @@ def submit_upstream(db: Session, order: Order) -> None:
         order.status = "failed"
         order.message = str(exc)[:255]
     else:
-        order.status = "submitted"
-        order.message = ""
-        order.upstream_orders = [
-            {
-                "id": uid,
-                "kcname": order.courses[i]["name"] if i < len(order.courses) else "",
-                "status": "",
-                "process": "",
-                "remarks": "",
-                "raw": {},
-            }
-            for i, uid in enumerate(upstream_ids)
+        # 原样保存上游返回
+        order.upstream_add = result
+        upstream_ids = [
+            x.strip() for x in str(result.get("id", "")).split(",") if x.strip()
         ]
-    db.commit()
+        if upstream.is_ok(result) and upstream_ids:
+            order.status = "submitted"
+            order.message = ""
+            order.upstream_ids = upstream_ids
+        else:
+            order.status = "failed"
+            order.message = str(result.get("msg") or "下单失败")[:255]
+    await db.commit()
 
 
-def refresh_upstream(db: Session, order: Order) -> None:
-    """从上游 chadan 同步订单快照。"""
+async def refresh_upstream(db, order):
+    """从上游 chadan 同步本单的原始订单对象。"""
     local = order.upstream_orders or []
-    if local and all(str(i.get("status")) in ("2", "3") for i in local):
+    if local and all(is_finished(i) for i in local):
+        return
+    if not order.upstream_ids:
         return
 
+    wanted = {str(i) for i in order.upstream_ids}
+    matched = []
+
     try:
-        remote = upstream.query_orders(username=order.account)
+        resp = await upstream.query_orders(username=order.account)
+        items = resp.get("data")
+        if isinstance(items, list):
+            matched = [i for i in items if str(i.get("id")) in wanted]
     except upstream.UpstreamError:
         return
 
-    by_id = {str(item.get("id")): item for item in remote}
-    updated = []
-    changed = False
-    for entry in local:
-        item = by_id.get(str(entry.get("id")))
-        if not item:
-            updated.append(entry)
-            continue
-        changed = True
-        updated.append(
-            {
-                **entry,
-                "kcname": item.get("kcname", entry.get("kcname", "")),
-                "status": str(item.get("status", "")),
-                "process": item.get("process", ""),
-                "remarks": item.get("remarks", ""),
-                "raw": item,
-            }
-        )
-    if changed:
-        order.upstream_orders = updated
-        db.commit()
+    if not matched:
+        for oid in order.upstream_ids:
+            try:
+                resp = await upstream.query_orders(order_id=str(oid))
+            except upstream.UpstreamError:
+                continue
+            items = resp.get("data")
+            if isinstance(items, list):
+                matched.extend(items)
+
+    if matched:
+        order.upstream_orders = matched
+        await db.commit()
 
 
-def settle_if_paid(db: Session, order: Order) -> None:
+async def settle_if_paid(db, order):
     """兜底：回调没到时，主动查支付平台订单，已付则完成下单。"""
     if order.status != "unpaid":
         return
-    record = db.scalars(
-        select(Payment)
-        .where(Payment.order_id == order.id)
-        .order_by(Payment.id.desc())
-        .limit(1)
+    record = (
+        await db.scalars(
+            select(Payment)
+            .where(Payment.order_id == order.id)
+            .order_by(Payment.id.desc())
+            .limit(1)
+        )
     ).first()
     if not record:
         return
 
-    result = payment.query_payment(record.out_trade_no)
-    if result.get("code") != 1 or result.get("status") != 1:
+    result = await payment.query_payment(record.out_trade_no)
+    if str(result.get("code")) != "1" or str(result.get("status")) != "1":
         return
-    try:
-        paid_money = round(float(result.get("money", "0")), 2)
-    except (TypeError, ValueError):
-        return
-    if int(paid_money * 100) != record.amount_cents:
+    if payment.money_cents(result.get("money")) != record.amount_cents:
         return
 
     record.status = "success"
     record.trade_no = str(result.get("trade_no", ""))
     record.paid_at = datetime.now()
-    db.commit()
+    await db.commit()
     mark_paid(order)
-    db.commit()
-    submit_upstream(db, order)
+    await db.commit()
+    await submit_upstream(db, order)
 
 
 # ---------- 前端接口 ----------
 
 
 @router.get("/products")
-def list_products(db: Session = Depends(get_db)):
-    rows = db.scalars(
-        select(Product).where(Product.enabled.is_(True)).order_by(Product.id.desc())
+async def list_products(db=Depends(get_db)):
+    rows = (
+        await db.scalars(
+            select(Product).where(Product.enabled.is_(True)).order_by(Product.id.desc())
+        )
     ).all()
     return [
         {
@@ -180,22 +183,23 @@ def list_products(db: Session = Depends(get_db)):
 
 
 @router.post("/query")
-def query_courses(req: QueryRequest, db: Session = Depends(get_db)):
-    product = _product(db, req.product_id)
+async def query_courses(req: QueryRequest, db=Depends(get_db)):
+    """透传上游 act=get 的原始响应。"""
+    product = await _product(db, req.product_id)
     try:
-        return upstream.query_courses(
+        return await upstream.query_courses(
             platform=product.platform_cid,
             school=req.school,
             user=req.account,
             password=req.password,
         )
     except upstream.UpstreamError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(502, str(exc))
 
 
 @router.post("/orders")
-def create_order(req: OrderCreate, db: Session = Depends(get_db)):
-    product = _product(db, req.product_id)
+async def create_order(req: OrderCreate, db=Depends(get_db)):
+    product = await _product(db, req.product_id)
     if not req.courses:
         raise HTTPException(400, "请至少选择一门课程")
     _check_course_names(req.courses)
@@ -208,14 +212,17 @@ def create_order(req: OrderCreate, db: Session = Depends(get_db)):
         school=req.school,
         account=req.account,
         password=req.password,
+        # 课程对象原样保存，不裁剪字段
         courses=[c.model_dump() for c in req.courses],
         amount_cents=product.price_cents * len(req.courses),
         status="unpaid",
+        upstream_add={},
+        upstream_ids=[],
         upstream_orders=[],
         message="",
     )
     db.add(order)
-    db.commit()
+    await db.commit()
     return {
         "order_id": order.id,
         "amount_cents": order.amount_cents,
@@ -225,8 +232,8 @@ def create_order(req: OrderCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/orders/{order_id}/pay")
-def pay_order(order_id: str, req: PayRequest, db: Session = Depends(get_db)):
-    order = db.get(Order, order_id)
+async def pay_order(order_id: str, req: PayRequest, db=Depends(get_db)):
+    order = await db.get(Order, order_id)
     if not order:
         raise HTTPException(404, "订单不存在")
     if order.status != "unpaid":
@@ -242,7 +249,7 @@ def pay_order(order_id: str, req: PayRequest, db: Session = Depends(get_db)):
         notify_raw={},
     )
     db.add(record)
-    db.commit()
+    await db.commit()
 
     url = payment.build_pay_url(
         out_trade_no=out_trade_no,
@@ -255,15 +262,15 @@ def pay_order(order_id: str, req: PayRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/orders/{order_id}")
-def get_order(order_id: str, db: Session = Depends(get_db)):
-    order = db.get(Order, order_id)
+async def get_order(order_id: str, db=Depends(get_db)):
+    order = await db.get(Order, order_id)
     if not order:
         raise HTTPException(404, "订单不存在")
 
     if order.status == "unpaid":
-        settle_if_paid(db, order)
+        await settle_if_paid(db, order)
     if order.status == "submitted":
-        refresh_upstream(db, order)
+        await refresh_upstream(db, order)
 
     return {
         "order_id": order.id,
@@ -275,7 +282,9 @@ def get_order(order_id: str, db: Session = Depends(get_db)):
         "amount": _money(order.amount_cents),
         "status": order.status,
         "message": order.message,
-        "upstream_orders": order.upstream_orders,
+        # 上游原始返回，原样透出
+        "upstream_add": order.upstream_add or {},
+        "upstream_orders": order.upstream_orders or [],
         "created_at": order.created_at,
     }
 
@@ -284,8 +293,8 @@ def get_order(order_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/admin/products", dependencies=[Depends(_require_admin)])
-def admin_list(db: Session = Depends(get_db)):
-    rows = db.scalars(select(Product).order_by(Product.id.desc())).all()
+async def admin_list(db=Depends(get_db)):
+    rows = (await db.scalars(select(Product).order_by(Product.id.desc()))).all()
     return [
         {
             "id": p.id,
@@ -300,29 +309,29 @@ def admin_list(db: Session = Depends(get_db)):
 
 
 @router.post("/admin/products", dependencies=[Depends(_require_admin)])
-def admin_create(req: ProductIn, db: Session = Depends(get_db)):
+async def admin_create(req: ProductIn, db=Depends(get_db)):
     product = Product(**req.model_dump())
     db.add(product)
-    db.commit()
+    await db.commit()
     return {"id": product.id}
 
 
 @router.put("/admin/products/{product_id}", dependencies=[Depends(_require_admin)])
-def admin_update(product_id: int, req: ProductIn, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+async def admin_update(product_id: int, req: ProductIn, db=Depends(get_db)):
+    product = await db.get(Product, product_id)
     if not product:
         raise HTTPException(404, "商品不存在")
     for key, value in req.model_dump().items():
         setattr(product, key, value)
-    db.commit()
+    await db.commit()
     return {"ok": True}
 
 
 @router.delete("/admin/products/{product_id}", dependencies=[Depends(_require_admin)])
-def admin_delete(product_id: int, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+async def admin_delete(product_id: int, db=Depends(get_db)):
+    product = await db.get(Product, product_id)
     if not product:
         raise HTTPException(404, "商品不存在")
-    db.delete(product)
-    db.commit()
+    await db.delete(product)
+    await db.commit()
     return {"ok": True}

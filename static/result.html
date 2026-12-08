@@ -138,16 +138,19 @@
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
+    function isFinished(u) {
+      const s = String(u.status ?? "").trim();
+      return s === "2" || s === "3" || s.includes("完成") || s.includes("取消");
+    }
+
     function render(order) {
       const upstream = order.upstream_orders || [];
-      const allDone = upstream.length && upstream.every((u) => ["2", "3"].includes(String(u.status)));
+      const allDone = upstream.length && upstream.every(isFinished);
       const statusKey = allDone ? "done" : order.status;
 
       const el = $("status");
       el.className = `status ${statusKey}`;
-      el.textContent = allDone
-        ? (upstream.every((u) => String(u.status) === "2") ? "全部已完成" : "已完成（含取消）")
-        : STATUS_TEXT[order.status] || order.status;
+      el.textContent = allDone ? "上游已结束" : STATUS_TEXT[order.status] || order.status;
       $("message").textContent = order.message || "";
 
       $("info").innerHTML = `
@@ -162,20 +165,21 @@
         .map((c) => `<li>${escapeHtml(c.name)}</li>`)
         .join("");
 
+      // 上游 chadan 原始对象直接展示
       $("upstream").innerHTML = upstream.length
         ? `<div class="muted" style="margin-bottom:6px">上游订单进度</div>` +
           upstream
-            .map((u) => {
-              const done = ["2", "3"].includes(String(u.status));
-              return `
+            .map(
+              (u) => `
               <div class="upstream-item">
                 <b>#${escapeHtml(u.id)}</b>
-                ${done ? `<span class="tag">${String(u.status) === "2" ? "已完成" : "已取消"}</span>` : ""}
+                ${u.status ? `<span class="tag">${escapeHtml(u.status)}</span>` : ""}
                 <div class="muted">${escapeHtml(u.kcname || "")}</div>
-                <div>${escapeHtml(u.process || "等待上游处理…")}</div>
+                <div>${escapeHtml(u.process || "")}</div>
                 ${u.remarks ? `<div class="muted">备注：${escapeHtml(u.remarks)}</div>` : ""}
-              </div>`;
-            })
+                ${u.addtime ? `<div class="muted">下单：${escapeHtml(u.addtime)}</div>` : ""}
+              </div>`
+            )
             .join("")
         : "";
 
@@ -232,7 +236,7 @@
     function schedulePoll(order) {
       stopPolling();
       const upstream = order.upstream_orders || [];
-      const allDone = upstream.length > 0 && upstream.every((u) => ["2", "3"].includes(String(u.status)));
+      const allDone = upstream.length > 0 && upstream.every(isFinished);
       if (order.status === "failed" || allDone) return;
       pollTimer = setInterval(() => refreshOrder(false), 2000);
     }

@@ -8,7 +8,7 @@ import httpx
 from .config import settings
 
 
-def sign(params: dict) -> str:
+def sign(params):
     """按文档：key 字典序，去掉 sign/sign_type/空值，拼 a=b&c=d 后接 KEY，MD5 小写。"""
     items = [
         (k, str(v))
@@ -20,7 +20,7 @@ def sign(params: dict) -> str:
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 
-def build_pay_url(out_trade_no: str, name: str, money: str, pay_type: str, param: str = "") -> str:
+def build_pay_url(out_trade_no, name, money, pay_type, param=""):
     params = {
         "pid": settings.pay_pid,
         "type": pay_type,
@@ -36,12 +36,12 @@ def build_pay_url(out_trade_no: str, name: str, money: str, pay_type: str, param
     return f"{settings.pay_base}/submit.php?{urlencode(params)}"
 
 
-def verify_callback(params: dict) -> bool:
+def verify_callback(params):
     given = str(params.get("sign", "")).lower()
     return bool(given) and given == sign(params)
 
 
-def query_payment(out_trade_no: str) -> dict:
+async def query_payment(out_trade_no):
     """支付平台查单，用于回调不通时的兜底。返回 status=1 表示已支付。"""
     url = f"{settings.pay_base}/api.php"
     params = {
@@ -51,9 +51,18 @@ def query_payment(out_trade_no: str) -> dict:
         "out_trade_no": out_trade_no,
     }
     try:
-        with httpx.Client(timeout=10.0) as client:
-            resp = client.get(url, params=params)
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url, params=params)
             data = resp.json()
     except (httpx.HTTPError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def money_cents(value):
+    """把上游/支付平台的金额字符串转成分，避免浮点误差。"""
+    try:
+        yuan, _, fen = str(value).strip().partition(".")
+        return int(yuan or "0") * 100 + int((fen + "00")[:2])
+    except ValueError:
+        return None

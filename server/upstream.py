@@ -1,74 +1,76 @@
-"""上游网课 API 封装。key 只在这里注入，绝不下发给前端。"""
+"""上游网课 API 封装。key 只在这里注入，绝不下发给前端。
+
+业务结果（查询、下单、查单）一律原样返回上游 JSON，不在这里整理格式。
+"""
 
 import httpx
 
 from .config import settings
 
-TIMEOUT = 10.0
+TIMEOUT = 15.0
 
 
 class UpstreamError(Exception):
-    pass
+    """网络或返回格式问题，业务失败不算。"""
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(base_url=settings.upstream_base, timeout=TIMEOUT)
+def code_of(data):
+    """上游 code 可能是 0、0.0、"0"、"1"、"200" 等，统一转成 int，解析失败返回 None。"""
+    try:
+        return int(float(str(data.get("code", "")).strip()))
+    except (TypeError, ValueError):
+        return None
 
 
-def _check(resp: httpx.Response) -> dict:
+def is_ok(data):
+    """各接口成功码不一致（0 / 1 / 200 都见过），失败统一是负数。"""
+    code = code_of(data)
+    return code is not None and code >= 0
+
+
+def _client():
+    return httpx.AsyncClient(
+        base_url=settings.upstream_base,
+        timeout=TIMEOUT,
+        follow_redirects=True,
+    )
+
+
+async def _call(act, with_auth=True, **params):
+    query = {"act": act, **params}
+    if with_auth:
+        query["uid"] = settings.upstream_uid
+        query["key"] = settings.upstream_key
+
+    try:
+        async with _client() as client:
+            resp = await client.get("/api.php", params=query)
+    except httpx.HTTPError as exc:
+        raise UpstreamError(f"请求上游失败：{exc}") from exc
+
     try:
         data = resp.json()
     except ValueError as exc:
-        raise UpstreamError(f"上游返回非 JSON：{resp.text[:200]}") from exc
+        raise UpstreamError(f"上游返回非 JSON（HTTP {resp.status_code}）：{resp.text[:200]}") from exc
     if not isinstance(data, dict):
         raise UpstreamError("上游返回格式异常")
     return data
 
 
-def _base_params(act: str) -> dict:
-    return {
-        "act": act,
-        "uid": settings.upstream_uid,
-        "key": settings.upstream_key,
-    }
+async def query_courses(platform, school, user, password):
+    """act=get：原样返回上游响应。"""
+    return await _call(
+        "get",
+        platform=platform,
+        school=school,
+        user=user,
+        **{"pass": password},
+    )
 
 
-def query_courses(platform: str, school: str, user: str, password: str) -> dict:
-    """act=get：查询该账号下可下单的课程。"""
+async def create_orders(platform, school, user, password, kcname, kcid="", score="", shichang=""):
+    """act=add：原样返回上游响应（id 为逗号分隔的上游订单号）。"""
     params = {
-        **_base_params("get"),
-        "platform": platform,
-        "school": school,
-        "user": user,
-        "pass": password,
-    }
-    with _client() as client:
-        data = _check(client.get("/api.php", params=params))
-
-    if data.get("code") != 0:
-        raise UpstreamError(data.get("msg") or "查询失败")
-
-    courses = []
-    for key, value in data.items():
-        if key.isdigit() and isinstance(value, dict):
-            courses.append({"name": value.get("name", ""), "id": value.get("id", "")})
-    courses.sort(key=lambda c: c["name"])
-    return {"courses": courses, "userinfo": data.get("userinfo", "")}
-
-
-def create_orders(
-    platform: str,
-    school: str,
-    user: str,
-    password: str,
-    kcname: str,
-    kcid: str,
-    score: str = "",
-    shichang: str = "",
-) -> list[str]:
-    """act=add：提交上游下单，返回上游订单 ID 列表。"""
-    data = {
-        **_base_params("add"),
         "platform": platform,
         "school": school,
         "user": user,
@@ -76,34 +78,21 @@ def create_orders(
         "kcname": kcname,
     }
     if kcid:
-        data["kcid"] = kcid
+        params["kcid"] = kcid
     if score:
-        data["score"] = score
+        params["score"] = score
     if shichang:
-        data["shichang"] = shichang
-
-    with _client() as client:
-        result = _check(client.post("/api.php", data=data))
-
-    if result.get("code") != 0:
-        raise UpstreamError(result.get("msg") or "下单失败")
-
-    return [x.strip() for x in str(result.get("id", "")).split(",") if x.strip()]
+        params["shichang"] = shichang
+    return await _call("add", **params)
 
 
-def query_orders(username: str = "", order_id: str = "") -> list[dict]:
-    """act=chadan：查询上游订单，成功码是 1。"""
-    params = _base_params("chadan")
+async def query_orders(username="", order_id=""):
+    """act=chadan：原样返回上游响应（data 为订单数组）。"""
+    params = {}
     if username:
         params["username"] = username
     if order_id:
         params["id"] = order_id
-
-    with _client() as client:
-        result = _check(client.get("/api.php", params=params))
-
-    if result.get("code") != 1:
-        raise UpstreamError(result.get("msg") or "查单失败")
-
-    data = result.get("data")
-    return data if isinstance(data, list) else []
+    if not params:
+        raise UpstreamError("查单需要 username 或 id")
+    return await _call("chadan", with_auth=False, **params)

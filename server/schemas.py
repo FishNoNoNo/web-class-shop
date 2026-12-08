@@ -1,7 +1,11 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Course(BaseModel):
+    """课程对象原样保留上游字段（name、id、kcjs 等），不做裁剪。"""
+
+    model_config = ConfigDict(extra="allow")
+
     name: str
     id: str = ""
 

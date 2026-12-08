@@ -10,7 +10,7 @@ FastAPI + 原生 HTML 的小项目：前端只跟本项目通信，上游 API �
 app.py           入口：python app.py 启动
 server/
   config.py      dotenv 配置
-  db.py          SQLAlchemy engine / Session
+  db.py          异步 engine / AsyncSession
   models.py      products / orders / payments
   schemas.py     请求体模型
   upstream.py    上游 get / add / chadan
@@ -27,7 +27,7 @@ scripts/         冒烟测试（smoke.py）
 ```bash
 python -m venv .venv
 .venv/Scripts/activate          # Windows
-pip install -r requirements.txt
+pip install -r requirements.txt   # 含 aiosqlite，数据库访问是异步的
 
 copy .env.example .env          # 填上游 uid/key、支付 pid/key、ADMIN_PASSWORD
 .venv/Scripts/python.exe app.py
@@ -39,15 +39,21 @@ copy .env.example .env          # 填上游 uid/key、支付 pid/key、ADMIN_PAS
 
 ## 流程
 
-1. 首页选商品 → 填学校/账号/密码 → 查询课程（后端转发上游 `act=get`）
+1. 首页选商品 → 填学校/账号/密码 → 查询课程（后端转发上游 `act=get`，**原始 JSON 透传**）
 2. 勾选课程 → 提交订单（本地生成 `unpaid` 订单）
 3. 结果页发起支付：后端签名后返回 `submit.php` 链接，前端跳转
 4. 支付成功：支付平台回调 `/pay/notify` → 验签 → 标记已付 → 调上游 `act=add`
 5. 回跳 `/pay/return` → `/result.html?order=xxx`，结果页每 2s 轮询查单
 
+查询、下单、查单的响应都直接透传上游 JSON，不在后端重新组装字段：
+
+- `POST /api/query` → 上游 `act=get` 的完整响应（实际格式：`{code: 200, msg, userName, userinfo, data: [{id, name, kcjs}]}`，已兼容文档里旧的数字键格式）
+- `GET /api/orders/{id}` 里的 `upstream_add` → `act=add` 的原始响应
+- `GET /api/orders/{id}` 里的 `upstream_orders` → `act=chadan` 返回的原始订单对象数组
+
 查单规则：
 
-- 上游订单全部为 2/3（已完成/已取消）→ 直接返回本地快照，不再请求上游
+- 上游订单全部结束（`status` 为 2/3 或含「完成」「取消」）→ 直接返回本地快照，不再请求上游
 - 已提交但未终态 → 调上游 `act=chadan` 同步进度并回写
 - 未支付 → 兜底查支付平台订单，已付则补做「标记已付 + 上游下单」（回调不通时也能完成）
 - 失败 → 直接返回错误信息
@@ -57,7 +63,7 @@ copy .env.example .env          # 填上游 uid/key、支付 pid/key、ADMIN_PAS
 SQLite，三张表：
 
 - `products`：商品（含上游平台 ID `platform_cid`、单价）
-- `orders`：订单快照（课程 JSON、上游订单快照 JSON、状态 `unpaid/paid/submitted/failed`）
+- `orders`：订单快照（课程 JSON、上游 add/chadan 原始返回、状态 `unpaid/paid/submitted/failed`）
 - `payments`：支付记录（每次发起支付一条，`out_trade_no` 唯一）
 
 改表后：

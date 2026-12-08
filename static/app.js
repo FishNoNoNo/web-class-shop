@@ -6,6 +6,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const dialog = $("course-dialog");
 
 async function api(path, options = {}) {
   const resp = await fetch(path, {
@@ -55,14 +56,13 @@ async function loadProducts() {
     input.addEventListener("change", () => {
       state.product = list.find((p) => String(p.id) === input.value);
       $("step-query").hidden = false;
-      $("step-courses").hidden = true;
-      $("step-pay").hidden = true;
       state.courses = [];
       state.selected.clear();
     });
   });
 }
 
+// 上游 act=get 返回什么就原样用：课程直接取 raw.data，不做字段转换。
 async function queryCourses(event) {
   event.preventDefault();
   if (!state.product) return toast("请先选择商品", false);
@@ -79,15 +79,17 @@ async function queryCourses(event) {
   $("query-btn").disabled = true;
   $("query-btn").textContent = "查询中…";
   try {
-    const data = await api("/api/query", {
+    const raw = await api("/api/query", {
       method: "POST",
       body: JSON.stringify({ product_id: state.product.id, ...state.info }),
     });
-    state.courses = data.courses;
+    if (Number(raw.code) < 0) {
+      throw new Error(raw.msg || "查询失败");
+    }
+    state.courses = Array.isArray(raw.data) ? raw.data : [];
     state.selected.clear();
-    renderCourses(data.userinfo);
-    $("step-courses").hidden = false;
-    $("step-pay").hidden = true;
+    renderCourses(raw.userinfo || raw.userName);
+    openDialog();
   } catch (err) {
     toast(err.message, false);
   } finally {
@@ -96,19 +98,38 @@ async function queryCourses(event) {
   }
 }
 
+function openDialog() {
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+}
+
+function closeDialog() {
+  if (typeof dialog.close === "function" && dialog.open) {
+    dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+  }
+}
+
 function renderCourses(userinfo) {
   $("userinfo").textContent = userinfo ? `识别到：${userinfo}` : "";
   const box = $("courses");
   if (!state.courses.length) {
-    box.innerHTML = '<p class="muted">没有查询到可下单课程</p>';
+    box.innerHTML = '<div class="empty">没有查询到可下单课程</div>';
   } else {
+    // 上下结构：课程名在上，id 在下
     box.innerHTML = state.courses
       .map(
         (c, i) => `
-        <label class="row course">
+        <label class="course">
           <input type="checkbox" data-i="${i}">
-          <span>${escapeHtml(c.name)}</span>
-          <span class="muted">${escapeHtml(c.id)}</span>
+          <span class="course-body">
+            <span class="course-name">${escapeHtml(c.name)}</span>
+            <span class="course-id">${escapeHtml(c.id)}</span>
+          </span>
         </label>`
       )
       .join("");
@@ -121,6 +142,8 @@ function renderCourses(userinfo) {
       });
     });
   }
+  const body = dialog.querySelector(".dialog-body");
+  if (body) body.scrollTop = 0;
   updateTotal();
 }
 
@@ -143,6 +166,7 @@ async function createOrder() {
         courses,
       }),
     });
+    closeDialog();
     location.href = `result.html?order=${data.order_id}`;
   } catch (err) {
     toast(err.message, false);
@@ -156,4 +180,8 @@ function escapeHtml(s) {
 
 $("query-form").addEventListener("submit", queryCourses);
 $("order-btn").addEventListener("click", createOrder);
+// ESC 关闭时恢复按钮状态
+dialog.addEventListener("close", () => {
+  $("order-btn").disabled = false;
+});
 loadProducts().catch((err) => toast(err.message, false));

@@ -57,6 +57,7 @@
     }
     button:hover { background: var(--primary-dark); }
     button:disabled { opacity: .6; cursor: not-allowed; }
+    button.ghost { background: #eef2ff; color: var(--primary); }
     .products { display: grid; gap: 10px; }
     .card {
       display: flex;
@@ -73,19 +74,73 @@
     .card-body strong { display: block; }
     .price { color: var(--danger); font-weight: 600; }
     .price small { color: var(--muted); font-weight: 400; }
-    .row {
+
+    /* 课程弹窗 */
+    dialog#course-dialog {
+      width: min(560px, calc(100vw - 24px));
+      max-height: min(80vh, 720px);
+      padding: 0;
+      border: 0;
+      border-radius: 12px;
+      background: var(--card);
+      color: var(--text);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    dialog#course-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+    .dialog-head {
+      flex: 0 0 auto;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .dialog-head h2 { margin: 0; }
+    .dialog-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px 18px;
+    }
+    .dialog-foot {
+      flex: 0 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--line);
+      background: var(--card);
+    }
+    .total { font-size: 15px; white-space: nowrap; }
+    .total b { color: var(--danger); font-size: 20px; }
+
+    /* 课程条目：上下结构 */
+    .course {
       display: flex;
       gap: 10px;
-      align-items: center;
-      padding: 8px 6px;
+      align-items: flex-start;
+      padding: 12px 4px;
       border-bottom: 1px solid var(--line);
       cursor: pointer;
     }
-    .row:last-child { border-bottom: 0; }
-    .row span:first-of-type { flex: 1; }
-    .toolbar { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px; }
-    .total { font-size: 15px; }
-    .total b { color: var(--danger); font-size: 20px; }
+    .course:last-child { border-bottom: 0; }
+    .course input { margin-top: 4px; flex: 0 0 auto; }
+    .course-body { flex: 1; min-width: 0; }
+    .course-name {
+      display: block;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .course-id {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      word-break: break-all;
+    }
+    .empty { padding: 24px 4px; text-align: center; color: var(--muted); }
+
     .toast {
       position: fixed;
       left: 50%;
@@ -99,6 +154,7 @@
       pointer-events: none;
       transition: .2s;
       max-width: 90vw;
+      z-index: 100;
     }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
     .toast.error { background: var(--danger); }
@@ -126,17 +182,21 @@
         <div><button type="submit" id="query-btn">查询课程</button></div>
       </form>
     </section>
-
-    <section class="panel" id="step-courses" hidden>
-      <h2>3. 选择课程</h2>
-      <p class="muted" id="userinfo"></p>
-      <div id="courses"></div>
-      <div class="toolbar">
-        <div class="total">合计：￥<b id="total">0.00</b></div>
-        <button id="order-btn">提交并支付</button>
-      </div>
-    </section>
   </div>
+
+  <dialog id="course-dialog">
+    <div class="dialog-head">
+      <h2>选择课程</h2>
+      <p class="muted" id="userinfo"></p>
+    </div>
+    <div class="dialog-body">
+      <div id="courses"></div>
+    </div>
+    <div class="dialog-foot">
+      <div class="total">合计：￥<b id="total">0.00</b></div>
+      <button id="order-btn">提交并支付</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast"></div>
   <script src="app.js"></script>

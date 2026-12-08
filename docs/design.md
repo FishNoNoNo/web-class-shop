@@ -152,7 +152,7 @@ shop/
 
 **upstream.py**
 
-- `get`：返回体 `code` / `msg` / 动态数字键 `"0"`、`"1"`… / `userinfo`，解析时取数字键。
+- `get`：实测返回 `{code: 200, msg, userName, userinfo, data: [{id, name, kcjs}]}`；文档里的数字键 `"0"`、`"1"` 格式已兼容。响应原样透传，前端解析。
 - `add`：POST 表单；成功 `code=0`，`id` 为逗号分隔的多个上游单号。
 - `chadan`：成功 `code=1`（注意与其他两个不同），`data` 为数组。
 - 超时 10s，上游错误原样透出 `msg`。
