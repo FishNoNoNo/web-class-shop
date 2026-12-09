@@ -5,6 +5,7 @@ import ToastHost from "../components/ToastHost.vue";
 import { useToast } from "../composables/useToast";
 import { api } from "../lib/api";
 import { money } from "../lib/money";
+import { saveOrder } from "../lib/storage";
 
 const { toast } = useToast();
 
@@ -114,6 +115,21 @@ async function createOrder() {
       const data = await api("/api/orders", { method: "POST", body });
       orderId = data.order_id;
       pending = { body, id: orderId };
+      // 下单成功先在本机记一笔，之后到订单页能直接看到
+      saveOrder({
+        order_id: orderId,
+        product_name: product.value.name,
+        school: info.school,
+        account: info.account,
+        courses: picked,
+        amount_cents: data.amount_cents,
+        amount: data.amount,
+        status: data.status || "unpaid",
+        message: "",
+        upstream_add: {},
+        upstream_orders: [],
+        created_at: new Date().toISOString(),
+      });
     }
 
     const { pay_url } = await api(
@@ -132,10 +148,17 @@ loadProducts();
 
 <template>
   <div class="mx-auto max-w-[720px] px-4 pt-6 pb-16">
-    <header>
-      <h1 class="text-[22px] leading-tight font-bold">网课代下单</h1>
-      <p class="muted mt-1">选择商品 → 查询课程 → 下单支付</p>
-    </header>
+    <header class="flex items-start justify-between gap-3">
+      <div>
+        <h1 class="text-[22px] leading-tight font-bold">网课代下单</h1>
+        <p class="muted mt-1">选择商品 → 查询课程 → 下单支付</p>
+      </div>
+      <a
+        href="/order.html"
+        class="btn btn-ghost btn-sm mt-1 shrink-0 whitespace-nowrap"
+      >
+        查询订单
+      </a>    </header>
 
     <section class="panel mt-4">
       <h2 class="panel-title">1. 选择商品</h2>

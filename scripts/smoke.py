@@ -54,6 +54,7 @@ async def fake_create_orders(**kw):
 
 # act=chadan 的原始样子
 async def fake_query_orders(username: str = "", order_id: str = ""):
+    state["chadan"] = state.get("chadan", 0) + 1
     return {
         "code": 1,
         "msg": "查询成功",
@@ -70,7 +71,7 @@ async def fake_query_orders(username: str = "", order_id: str = ""):
                 "courseEndTime": "",
                 "examStartTime": "",
                 "examEndTime": "",
-                "status": "已交费",
+                "status": state.get("upstream_status", "已交费"),
                 "process": "学习中",
                 "remarks": "",
             }
@@ -196,6 +197,37 @@ def main() -> None:
         assert order["upstream_orders"][0]["process"] == "学习中"
         assert order["upstream_orders"][0]["status"] == "已交费"
 
+        step("查询订单：按订单号（命中 id 列）")
+        r = client.get("/api/lookup", params={"q": order_id})
+        body = r.json()
+        print(r.status_code, [o["order_id"] for o in body["orders"]])
+        assert r.status_code == 200
+        assert len(body["orders"]) == 1
+        assert body["orders"][0]["order_id"] == order_id
+
+        step("查询订单：按账号（命中 account 列）")
+        r = client.get("/api/lookup", params={"q": "testuser"})
+        body = r.json()
+        when = [o["order_id"] for o in body["orders"]]
+        print(r.status_code, when)
+        assert r.status_code == 200
+        assert order_id in when
+        assert when[0] == order_id, "最新一单排在最前"
+
+        step("查询订单：不存在的账号")
+        r = client.get("/api/lookup", params={"q": "no-such-account"})
+        print(r.status_code, r.json()["detail"])
+        assert r.status_code == 404
+
+        step("终态订单不再请求上游")
+        state["upstream_status"] = "已完成"
+        client.get(f"/api/orders/{order_id}")  # 同步一次，本地落成终态
+        before = state["chadan"]
+        client.get(f"/api/orders/{order_id}")
+        client.get("/api/lookup", params={"q": "testuser"})
+        print("chadan 调用次数", before, "->", state["chadan"])
+        assert state["chadan"] == before, "终态订单不应再查上游"
+
         step("return 跳转")
         r = client.get(
             "/pay/return",
@@ -223,8 +255,38 @@ def main() -> None:
         assert order2["status"] == "submitted"
         assert state["uploads"] == 2
 
+        step("后台订单分页")
+        r = client.get(
+            "/api/admin/orders", params={"pwd": "admin", "page": 1, "size": 1}
+        )
+        body = r.json()
+        print(r.status_code, body["total"], body["pages"], len(body["items"]))
+        assert r.status_code == 200
+        assert body["total"] >= 2
+        assert len(body["items"]) == 1
+        assert body["pages"] >= 2
+
+        r = client.get("/api/admin/orders", params={"pwd": "admin", "q": "testuser"})
+        assert r.json()["total"] >= 2
+
+        r = client.get(
+            "/api/admin/orders", params={"pwd": "admin", "q": "no-such-thing"}
+        )
+        assert r.json()["total"] == 0
+
+        r = client.get(
+            "/api/admin/orders", params={"pwd": "admin", "status": "unpaid"}
+        )
+        print("unpaid", r.json()["total"])
+
+        r = client.get("/api/admin/orders", params={"pwd": "bad"})
+        assert r.status_code == 401
+
+        r = client.get("/api/admin/orders", params={"pwd": "admin", "status": "oops"})
+        assert r.status_code == 400
+
         step("静态页")
-        for page in ["/", "/result.html", "/admin.html"]:
+        for page in ["/", "/result.html", "/order.html", "/admin.html"]:
             print(page, client.get(page).status_code)
 
     print("\n全部通过")

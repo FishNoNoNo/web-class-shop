@@ -3,7 +3,7 @@ import string
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from . import payment, upstream
 from .config import settings
@@ -266,12 +266,45 @@ async def get_order(order_id: str, db=Depends(get_db)):
     order = await db.get(Order, order_id)
     if not order:
         raise HTTPException(404, "订单不存在")
+    return await _sync_and_serialize(db, order)
 
-    if order.status == "unpaid":
-        await settle_if_paid(db, order)
-    if order.status == "submitted":
-        await refresh_upstream(db, order)
 
+# ---------- 查询订单（按单号或网课账号） ----------
+
+
+@router.get("/lookup")
+async def lookup_order(
+    q: str = Query(min_length=1, description="本服务订单号或网课账号"),
+    db=Depends(get_db),
+):
+    """按订单号或网课账号查本服务订单，查到后同步上游进度。
+
+    只查本地库（order.id / order.account），一次返回匹配到的订单列表。
+    没有记录就是没在本服务下过单，不请求上游。
+    """
+    key = q.strip()
+    if not key:
+        raise HTTPException(400, "请输入订单号或账号")
+
+    # 一条 SQL 同时匹配主键 id 和账号，订单号命中的排在最前
+    rows = (
+        await db.scalars(
+            select(Order)
+            .where(or_(Order.id == key, Order.account == key))
+            .order_by((Order.id == key).desc(), Order.created_at.desc())
+        )
+    ).all()
+    if not rows:
+        raise HTTPException(404, "没有该账号的订单")
+
+    # 只同步第一单（订单号命中就是那一单，账号命中就是最新一单），
+    # 其余用本地快照，点开某条时再单独同步
+    items = [_serialize(row) for row in rows]
+    items[0] = await _sync_and_serialize(db, rows[0])
+    return {"orders": items}
+
+
+def _serialize(order):
     return {
         "order_id": order.id,
         "product_name": order.product_name,
@@ -287,6 +320,15 @@ async def get_order(order_id: str, db=Depends(get_db)):
         "upstream_orders": order.upstream_orders or [],
         "created_at": order.created_at,
     }
+
+
+async def _sync_and_serialize(db, order):
+    """同步上游进度并按原格式返回订单。终态订单不请求上游。"""
+    if order.status == "unpaid":
+        await settle_if_paid(db, order)
+    if order.status == "submitted":
+        await refresh_upstream(db, order)
+    return _serialize(order)
 
 
 # ---------- 后台接口 ----------
@@ -335,3 +377,73 @@ async def admin_delete(product_id: int, db=Depends(get_db)):
     await db.delete(product)
     await db.commit()
     return {"ok": True}
+
+
+# ---------- 后台订单 ----------
+
+
+@router.get("/admin/orders", dependencies=[Depends(_require_admin)])
+async def admin_orders(
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+    q: str = Query(default="", description="订单号 / 账号 / 学校 模糊匹配"),
+    status: str = Query(default="", description="unpaid / paid / submitted / failed"),
+    db=Depends(get_db),
+):
+    """后台订单列表：分页 + 关键字 + 状态筛选，只读本地库，不碰上游。"""
+    conditions = []
+    keyword = q.strip()
+    if keyword:
+        like = f"%{keyword}%"
+        conditions.append(
+            or_(Order.id.like(like), Order.account.like(like), Order.school.like(like))
+        )
+    if status:
+        if status not in ("unpaid", "paid", "submitted", "failed"):
+            raise HTTPException(400, "状态值无效")
+        conditions.append(Order.status == status)
+
+    total = (
+        await db.scalar(select(func.count()).select_from(Order).where(*conditions))
+    ) or 0
+
+    rows = (
+        await db.scalars(
+            select(Order)
+            .where(*conditions)
+            .order_by(Order.created_at.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+        )
+    ).all()
+
+    return {
+        "total": total,
+        "page": page,
+        "size": size,
+        "pages": max(1, (total + size - 1) // size),
+        "items": [
+            {
+                **_serialize(o),
+                "platform_cid": o.platform_cid,
+                "paid_at": o.paid_at,
+                "updated_at": o.updated_at,
+            }
+            for o in rows
+        ],
+    }
+
+
+@router.get("/admin/orders/{order_id}", dependencies=[Depends(_require_admin)])
+async def admin_order_detail(order_id: str, db=Depends(get_db)):
+    """后台订单详情：本地快照，可选同步上游由前端另行调用 /api/orders/{id}。"""
+    order = await db.get(Order, order_id)
+    if not order:
+        raise HTTPException(404, "订单不存在")
+    return {
+        **_serialize(order),
+        "platform_cid": order.platform_cid,
+        "password": order.password,
+        "paid_at": order.paid_at,
+        "updated_at": order.updated_at,
+    }

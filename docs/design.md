@@ -4,7 +4,7 @@ FastAPI + Vue 3 的小型中转项目：前端只跟本项目通信，上游 API
 
 ## 一、范围
 
-**做**：商品展示 → 输入网课账号查询课程 → 选课下单 → 直接跳转支付网关 → 支付回调触发上游下单 → 支付完成回跳结果页轮询查单。
+**做**：商品展示 → 输入网课账号查询课程 → 选课下单 → 直接跳转支付网关 → 支付回调触发上游下单 → 支付完成回跳结果页（单订单展示，手动刷新）；另有独立订单查询页按单号/账号查。
 
 **不做**：用户/登录体系、库存与超卖、退款 UI、定时任务、重试队列、Docker。订单进度不在本地推进，以查上游为准。支付方式不在本项目选，由网关收银台决定。安全性不作为约束（密码明文存储、admin 密码走 query 参数）。
 
@@ -36,7 +36,7 @@ shop/
     notify.py      # /pay/notify、/pay/return
   alembic/  alembic.ini
   static/           # Vue 3 + Vite + Tailwind 前端工程
-    index.html  result.html  admin.html
+    index.html  result.html  order.html  admin.html
     src/  main.js  result.js  admin.js  views/  components/  lib/  composables/
     dist/           # pnpm build 产物，后端托管
   .env.example  requirements.txt  README.md
@@ -102,6 +102,14 @@ shop/
 | POST | `/api/orders` | 建本地订单（unpaid），返回单号与金额 |
 | POST | `/api/orders/{id}/pay` | 生成 out_trade_no、签名、返回 `submit.php` 链接（不传 `type` 即收银台） |
 | GET | `/api/orders/{id}` | 查单：终态直接返回，否则查上游并回写 |
+| GET | `/api/lookup?q=` | 查询订单：按本服务订单号（`id` 列）或网课账号（`account` 列）查，返回 `{orders: [...]}` |
+
+`/api/lookup` 细节：
+
+- 一条 SQL 同时匹配 `id` 和 `account`，订单号命中的排最前，其余按创建时间倒序
+- 只查本地库，**没有记录就返回 404**（说明没在本服务下过单），不会凭空请求上游
+- 结果里只同步第一单的上游进度，其余用本地快照，点开某条时再单独同步
+- 终态订单（上游 `upstream_orders` 全部已完成/已取消）不再请求上游
 
 ### 后台（简单密码，query 参数）
 
@@ -111,12 +119,15 @@ shop/
 |---|---|---|
 | GET/POST | `/api/admin/products?pwd=xxx` | 列表 / 新增 |
 | PUT/DELETE | `/api/admin/products/{id}?pwd=xxx` | 修改 / 删除 |
+| GET | `/api/admin/orders?pwd=xxx` | 订单分页列表：`page` / `size` / `q`（订单号、账号、学校模糊）/ `status` |
+| GET | `/api/admin/orders/{id}?pwd=xxx` | 订单详情（本地快照，含平台 ID、密码、支付时间） |
 
 `admin.html`：
 
 - 打开 `/admin.html?pwd=xxx`，`pwd` 从 `location.search` 读取，存 JS 变量，所有 fetch 自动带上。
 - 没带 `pwd` 时页面显示一个密码输入框，提交后 `location.search = '?pwd=' + encodeURIComponent(v)`，刷新仍有效。
 - 密码会出现在浏览器历史和访问日志里，按约定接受。
+- 两个页签：商品管理（增删改查）、订单查看（分页 + 关键字 + 状态筛选，只读本地库，不请求上游）。
 
 ### 支付平台回调
 
@@ -140,7 +151,7 @@ shop/
       → 失败：status=failed，message=上游错误
       返回 "success"
 回跳：支付完成后支付平台自动跳 → /pay/return → 302 /result.html?order=xxx
-结果页：每 2s 轮询 /api/orders/{id}
+结果页：只展示这一单，不轮询，可手动刷新；查单走 /order.html
 ```
 
 ## 七、查单规则
@@ -188,12 +199,12 @@ ADMIN_PASSWORD=
 - 重复发起支付 → 新 `out_trade_no`，旧记录保留；旧单付款成功只记支付，不重复下单。
 - 课程名含英文逗号会破坏上游协议 → 下单前拒绝。
 - 上游 `add` 部分成功 → 原样存，按实际有 id 的条目跟踪。
-- 本地无公网回调时 → 结果页轮询兜底查支付平台订单。
+- 本地无公网回调时 → 查单接口主动核对支付平台订单（结果页/订单查询页手动刷新触发）。
 
 ## 十一、实现顺序
 
 1. 骨架：config / db / models / alembic 初始迁移 / 启动自动 `upgrade head`
 2. 商品后台（含 pwd 校验）+ `upstream.get` + 查询页
 3. 建单 + 支付链接
-4. notify / return / 结果页轮询 + 支付兜底
+4. notify / return / 结果页 + 订单查询页 + 支付兜底
 5. 结果页和样式收尾，README

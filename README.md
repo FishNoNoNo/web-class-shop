@@ -20,7 +20,8 @@ server/
 alembic/         迁移（启动时自动 upgrade head）
 static/          前端工程（Vue 3 + Vite + Tailwind CSS 4）
   index.html     首页入口
-  result.html    订单结果入口
+  result.html    支付结果页入口（单订单、不轮询）
+  order.html     订单查询入口
   admin.html     商品管理入口
   src/           main.js / result.js / admin.js、views/、components/、lib/
   dist/          pnpm build 产物，后端托管的就是这里
@@ -49,7 +50,7 @@ cd ..
 
 打开 http://localhost:8000 。
 
-管理页：http://localhost:8000/admin.html?pwd=你的密码
+管理页：http://localhost:8000/admin.html?pwd=你的密码（商品管理 / 订单查看）
 
 ### 前端开发
 
@@ -66,7 +67,7 @@ pnpm dev        # http://localhost:5173 ，/api 与 /pay 已代理到 8000
 2. 勾选课程 → 提交：先建本地 `unpaid` 订单，再向后端要支付链接，**直接跳转**支付网关收银台
 3. 支付方式不在本项目选：请求不带 `type`，由网关收银台自己选（要固定某方式时才传 `type`）
 4. 支付成功：支付平台回调 `/pay/notify` → 验签 → 标记已付 → 调上游 `act=add`
-5. 支付完成后网关自动跳回 `/pay/return` → `/result.html?order=xxx`，结果页每 2s 轮询查单
+5. 支付完成后网关自动跳回 `/pay/return` → `/result.html?order=xxx`，结果页只展示这一单（不轮询，可手动刷新）
 
 查询、下单、查单的响应都直接透传上游 JSON，不在后端重新组装字段：
 
@@ -80,6 +81,17 @@ pnpm dev        # http://localhost:5173 ，/api 与 /pay 已代理到 8000
 - 已提交但未终态 → 调上游 `act=chadan` 同步进度并回写
 - 未支付 → 兜底查支付平台订单，已付则补做「标记已付 + 上游下单」（回调不通时也能完成）
 - 失败 → 直接返回错误信息
+
+## 查询订单
+
+首页右上角「查询订单」→ `/order.html`：
+
+- 页面默认显示**本机保存的订单**（localStorage，本机下单成功时自动写入，去重 append），进度需点「刷新进度」手动更新
+- 输入框支持**订单号或网课账号**，走后端 `GET /api/lookup?q=`：一条 SQL 同时匹配订单 `id` 列和 `account` 列，只查本地库
+- 查询结果以列表展示，点任意一条在弹窗里看详情（同课程选择弹窗样式）
+- 查不到就说明没在本服务下过单；查询不会自动打开弹窗
+
+`result.html` 只用于支付完成回跳：展示单个订单、可手动刷新，不轮询；打开时会把该单补进本机订单。
 
 ## 数据库
 

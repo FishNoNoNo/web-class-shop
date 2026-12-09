@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import ToastHost from "../components/ToastHost.vue";
 import { useToast } from "../composables/useToast";
 import { money } from "../lib/money";
+import AdminOrders from "./AdminOrders.vue";
 
 const { toast } = useToast();
 
@@ -12,6 +13,7 @@ const loggedIn = ref(false);
 const loggingIn = ref(false);
 const products = ref([]);
 const saving = ref(false);
+const tab = ref("products");
 
 const editingId = ref(null);
 const form = reactive({ name: "", cid: "", price: "", description: "" });
@@ -143,7 +145,7 @@ onMounted(boot);
 
 <template>
   <div class="mx-auto max-w-[860px] px-4 pt-6 pb-16">
-    <h1 class="mb-4 text-xl font-bold">商品管理</h1>
+    <h1 class="mb-4 text-xl font-bold">后台管理</h1>
 
     <div v-if="!loggedIn" class="panel">
       <h2 class="panel-title">输入管理密码</h2>
@@ -162,6 +164,30 @@ onMounted(boot);
     </div>
 
     <template v-else>
+      <div class="mb-4 flex gap-2">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'btn-ghost': tab !== 'products' }"
+          @click="tab = 'products'"
+        >
+          商品管理
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'btn-ghost': tab !== 'orders' }"
+          @click="tab = 'orders'"
+        >
+          订单查看
+        </button>
+      </div>
+
+      <template v-if="tab === 'orders'">
+        <AdminOrders :api="api" @error="(msg) => toast(msg, false)" />
+      </template>
+
+      <template v-else>
       <div class="panel mb-4">
         <h2 class="panel-title">{{ formTitle }}</h2>
         <form class="grid gap-2.5" @submit.prevent="save">
@@ -275,6 +301,7 @@ onMounted(boot);
           </table>
         </div>
       </div>
+      </template>
     </template>
 
     <ToastHost />

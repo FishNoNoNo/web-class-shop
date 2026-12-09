@@ -9,17 +9,18 @@
 | 入口 | 源码 | 说明 |
 |---|---|---|
 | `index.html` | `src/main.js` | 首页：选商品 → 查课程 → 下单 |
-| `result.html` | `src/result.js` | 订单结果：轮询查单、发起支付 |
+| `result.html` | `src/result.js` | 支付结果：单订单展示（不轮询），可手动刷新 |
+| `order.html` | `src/order.js` | 订单查询：按订单号/账号查，详情用弹窗 |
 | `admin.html` | `src/admin.js` | 商品管理（`?pwd=` 传密码） |
 
 ## 目录
 
 ```
 src/
-  views/          HomeView / ResultView / AdminView
-  components/     Modal（自绘弹窗）、ToastHost
+  views/          HomeView / ResultView / OrderView / AdminView
+  components/     Modal（自绘弹窗）、OrderDetail（订单详情，结果页与查询弹窗共用）、ToastHost
   composables/    useToast（全局单例提示条）
-  lib/            api（fetch 封装）、money（分 → 元）
+  lib/            api（fetch 封装）、money（分 → 元）、order（状态映射与文案）、storage（本机订单 localStorage）
   style.css       Tailwind 入口 + @theme 设计变量 + .panel/.btn 等组件类
 ```
 
