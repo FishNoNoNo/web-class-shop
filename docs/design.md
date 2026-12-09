@@ -1,24 +1,24 @@
 # 网课代下单商城 · 设计方案
 
-FastAPI + 原生 HTML 的小型中转项目：前端只跟本项目通信，上游 API 的 uid/key 由后端注入。
+FastAPI + Vue 3 的小型中转项目：前端只跟本项目通信，上游 API 的 uid/key 由后端注入。
 
 ## 一、范围
 
-**做**：商品展示 → 输入网课账号查询课程 → 选课下单 → 跳转支付 → 支付回调触发上游下单 → 结果页轮询查单。
+**做**：商品展示 → 输入网课账号查询课程 → 选课下单 → 直接跳转支付网关 → 支付回调触发上游下单 → 支付完成回跳结果页轮询查单。
 
-**不做**：用户/登录体系、库存与超卖、退款 UI、定时任务、重试队列、Docker、前端框架与构建工具。订单进度不在本地推进，以查上游为准。安全性不作为约束（密码明文存储、admin 密码走 query 参数）。
+**不做**：用户/登录体系、库存与超卖、退款 UI、定时任务、重试队列、Docker。订单进度不在本地推进，以查上游为准。支付方式不在本项目选，由网关收银台决定。安全性不作为约束（密码明文存储、admin 密码走 query 参数）。
 
 ## 二、技术选型
 
 | 用途 | 选择 | 理由 |
 |---|---|---|
 | Web | FastAPI + uvicorn | 标注即校验，无需模板 |
-| 上游 HTTP | httpx（同步 Client） | 超时、编码处理简单 |
+| 上游 HTTP | httpx（AsyncClient） | 超时、编码处理简单 |
 | ORM / 迁移 | SQLAlchemy 2.0 + Alembic | 迁移用成熟方案，不手搓 |
-| 配置 | pydantic-settings + `.env` | key 不进代码 |
-| 前端 | 原生 HTML + fetch，无模板渲染 | 纯静态，`StaticFiles` 托管 |
+| 配置 | python-dotenv + `.env` | key 不进代码 |
+| 前端 | Vue 3 + Vite + Tailwind CSS 4 | 工程化构建，产物 `static/dist` 由 `StaticFiles` 托管 |
 
-同步 SQLAlchemy + 同步 httpx，路由用 `def`（FastAPI 自动丢线程池），全项目一条执行模型。
+异步 SQLAlchemy（aiosqlite）+ 异步 httpx，路由用 `async def`，全项目一条执行模型。
 
 ## 三、目录结构
 
@@ -35,7 +35,10 @@ shop/
     api.py         # 面向前端的路由（含 admin）
     notify.py      # /pay/notify、/pay/return
   alembic/  alembic.ini
-  static/  index.html  result.html  admin.html  app.js
+  static/           # Vue 3 + Vite + Tailwind 前端工程
+    index.html  result.html  admin.html
+    src/  main.js  result.js  admin.js  views/  components/  lib/  composables/
+    dist/           # pnpm build 产物，后端托管
   .env.example  requirements.txt  README.md
   docs/
 ```
@@ -97,7 +100,7 @@ shop/
 | GET | `/api/products` | 上架商品列表 |
 | POST | `/api/query` | 转发上游 `get`，返回课程列表 |
 | POST | `/api/orders` | 建本地订单（unpaid），返回单号与金额 |
-| POST | `/api/orders/{id}/pay` | 生成 out_trade_no、签名、返回 `submit.php` 链接 |
+| POST | `/api/orders/{id}/pay` | 生成 out_trade_no、签名、返回 `submit.php` 链接（不传 `type` 即收银台） |
 | GET | `/api/orders/{id}` | 查单：终态直接返回，否则查上游并回写 |
 
 ### 后台（简单密码，query 参数）
@@ -127,15 +130,16 @@ shop/
 ```
 查询：浏览器 → /api/query → 上游 act=get → 课程列表
 下单：浏览器 → /api/orders → 本地建单(status=unpaid)
-支付：浏览器 → /api/orders/{id}/pay → 后端 MD5 签名
-      → 返回 https://pay.xxx/submit.php?...&sign=... → 浏览器跳转
+支付：浏览器 → /api/orders/{id}/pay → 后端 MD5 签名（不传 type）
+      → 返回 https://pay.xxx/submit.php?...&sign=... → 浏览器直接跳转
+      → 网关收银台自行选择支付方式，本项目不指定
 回调：支付平台 → /pay/notify
       验签 & 金额校验 → payments 置 success → orders 置 paid
       → 调上游 act=add（platform/school/user/pass/kcname/kcid）
       → 成功：存 upstream_orders，status=submitted
       → 失败：status=failed，message=上游错误
       返回 "success"
-回跳：支付平台 → /pay/return → 302 /result.html?order=xxx
+回跳：支付完成后支付平台自动跳 → /pay/return → 302 /result.html?order=xxx
 结果页：每 2s 轮询 /api/orders/{id}
 ```
 

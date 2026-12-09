@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #f6f7f9;
+  --color-ink: #1f2937;
+  --color-muted: #6b7280;
+  --color-line: #e5e7eb;
+  --color-brand: #2563eb;
+  --color-brand-dark: #1d4ed8;
+  --color-brand-soft: #eff6ff;
+  --color-danger: #dc2626;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-[15px] leading-[1.6] text-ink antialiased;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-[10px] border border-line bg-white p-4;
+  }
+
+  .panel-title {
+    @apply mb-3 text-base font-semibold;
+  }
+
+  .field-label {
+    @apply mb-1 block text-[13px] text-muted;
+  }
+
+  .text-input {
+    @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-[15px] text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-blue-200;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2.5 text-[15px] text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-ghost {
+    @apply bg-brand-soft text-brand hover:bg-blue-100;
+  }
+
+  .btn-danger {
+    @apply bg-red-50 text-danger hover:bg-red-100;
+  }
+
+  .btn-sm {
+    @apply px-3 py-1.5 text-sm;
+  }
+
+  .muted {
+    @apply text-[13px] text-muted;
+  }
+}

@@ -147,12 +147,17 @@ def main() -> None:
         assert saved["courses"] == [course], saved["courses"]
         print(saved["courses"])
 
-        step("发起支付")
-        r = client.post(f"/api/orders/{order_id}/pay", json={"pay_type": "alipay"})
+        step("发起支付（不指定方式，进收银台）")
+        r = client.post(f"/api/orders/{order_id}/pay", json={})
         pay_url = r.json()["pay_url"]
         print(pay_url)
         query = dict(httpx.URL(pay_url).params)
+        assert "type" not in query, "未指定支付方式时不应带 type 参数"
         assert payment.verify_callback(query), "签名校验失败"
+
+        step("指定支付方式时带 type")
+        r = client.post(f"/api/orders/{order_id}/pay", json={"pay_type": "wxpay"})
+        assert dict(httpx.URL(r.json()["pay_url"]).params)["type"] == "wxpay"
 
         step("坏签名回调")
         bad = dict(query, trade_status="TRADE_SUCCESS", sign="deadbeef")
@@ -198,6 +203,7 @@ def main() -> None:
             follow_redirects=False,
         )
         print(r.status_code, r.headers.get("location"))
+        assert r.headers.get("location") == f"/result.html?order={order_id}"
 
         step("兜底：回调丢失，查单触发支付平台核对")
         r = client.post(

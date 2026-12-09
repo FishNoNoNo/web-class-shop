@@ -10,7 +10,9 @@ from server.config import settings
 from server.db import Base
 
 config = context.config
-if config.config_file_name is not None:
+# 仅 alembic 命令行需要按 alembic.ini 配置日志；
+# 应用内启动时跳过，避免 root logger 被改成 WARNING 并关掉已有 logger
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata

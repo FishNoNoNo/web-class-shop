@@ -23,7 +23,6 @@ def sign(params):
 def build_pay_url(out_trade_no, name, money, pay_type, param=""):
     params = {
         "pid": settings.pay_pid,
-        "type": pay_type,
         "out_trade_no": out_trade_no,
         "notify_url": f"{settings.public_base_url}/pay/notify",
         "return_url": f"{settings.public_base_url}/pay/return",
@@ -32,6 +31,9 @@ def build_pay_url(out_trade_no, name, money, pay_type, param=""):
         "param": param,
         "sign_type": "MD5",
     }
+    # 不传 type 网关就跳收银台，支付方式由网关页选择，本项目不指定
+    if pay_type:
+        params["type"] = pay_type
     params["sign"] = sign(params)
     return f"{settings.pay_base}/submit.php?{urlencode(params)}"
 
