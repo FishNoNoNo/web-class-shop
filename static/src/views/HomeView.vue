@@ -13,6 +13,10 @@ const products = ref([]);
 const loadingProducts = ref(true);
 const product = ref(null);
 
+// 公告由后台「设置」页配置，GET /api/settings 公开读取
+const notice = ref("");
+const noticeDismissed = ref(false);
+
 const info = reactive({ school: "", account: "", password: "" });
 const querying = ref(false);
 
@@ -41,8 +45,7 @@ async function loadProducts() {
   }
 }
 
-function chooseProduct(item) {
-  product.value = item;
+function chooseProduct(item) {  product.value = item;
   courses.value = [];
   userinfo.value = "";
   selected.value = new Set();
@@ -143,7 +146,20 @@ async function createOrder() {
   }
 }
 
+// 公告加载失败不影响下单，静默忽略
+async function loadNotice() {
+  try {
+    const data = await api("/api/settings");
+    if (data.announcement_enabled !== false) {
+      notice.value = (data.announcement || "").trim();
+    }
+  } catch {
+    notice.value = "";
+  }
+}
+
 loadProducts();
+loadNotice();
 </script>
 
 <template>
@@ -159,6 +175,24 @@ loadProducts();
       >
         查询订单
       </a>    </header>
+
+    <div
+      v-if="notice && !noticeDismissed"
+      class="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-[14px] text-amber-900"
+      role="status"
+    >
+      <span class="min-w-0 flex-1 whitespace-pre-wrap break-words">{{ notice }}</span>
+      <button
+        type="button"
+        class="shrink-0 rounded p-0.5 text-amber-700/70 transition hover:bg-amber-100 hover:text-amber-900"
+        aria-label="关闭公告"
+        @click="noticeDismissed = true"
+      >
+        <svg viewBox="0 0 20 20" class="size-4" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="m5 5 10 10M15 5 5 15" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
 
     <section class="panel mt-4">
       <h2 class="panel-title">1. 选择商品</h2>

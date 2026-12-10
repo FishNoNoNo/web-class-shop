@@ -4,6 +4,7 @@ import ToastHost from "../components/ToastHost.vue";
 import { useToast } from "../composables/useToast";
 import { money } from "../lib/money";
 import AdminOrders from "./AdminOrders.vue";
+import AdminSettings from "./AdminSettings.vue";
 
 const { toast } = useToast();
 
@@ -160,7 +161,6 @@ onMounted(boot);
           </button>
         </div>
       </form>
-      <p class="muted mt-2.5">密码会带在地址栏 ?pwd= 中</p>
     </div>
 
     <template v-else>
@@ -181,10 +181,26 @@ onMounted(boot);
         >
           订单查看
         </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'btn-ghost': tab !== 'settings' }"
+          @click="tab = 'settings'"
+        >
+          设置
+        </button>
       </div>
 
       <template v-if="tab === 'orders'">
         <AdminOrders :api="api" @error="(msg) => toast(msg, false)" />
+      </template>
+
+      <template v-else-if="tab === 'settings'">
+        <AdminSettings
+          :api="api"
+          @error="(msg) => toast(msg, false)"
+          @saved="(msg) => toast(msg)"
+        />
       </template>
 
       <template v-else>

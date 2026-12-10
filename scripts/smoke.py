@@ -285,6 +285,48 @@ def main() -> None:
         r = client.get("/api/admin/orders", params={"pwd": "admin", "status": "oops"})
         assert r.status_code == 400
 
+        step("设置（kv_settings）")
+        r = client.get("/api/settings")
+        assert r.status_code == 200
+        assert set(r.json()) == {"announcement", "announcement_enabled"}
+
+        r = client.put(
+            "/api/admin/settings",
+            params={"pwd": "admin"},
+            json={"announcement": "测试公告", "announcement_enabled": True},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["announcement"] == "测试公告"
+
+        r = client.get("/api/settings")
+        assert r.json()["announcement"] == "测试公告"
+        assert r.json()["announcement_enabled"] is True
+
+        r = client.put(
+            "/api/admin/settings",
+            params={"pwd": "admin"},
+            json={"announcement": "测试公告", "announcement_enabled": False},
+        )
+        assert r.json()["announcement_enabled"] is False
+        assert client.get("/api/settings").json()["announcement_enabled"] is False
+
+        assert client.get("/api/admin/settings", params={"pwd": "bad"}).status_code == 401
+        assert (
+            client.put(
+                "/api/admin/settings",
+                params={"pwd": "bad"},
+                json={"announcement": "x"},
+            ).status_code
+            == 401
+        )
+
+        # 清空，避免污染后续手工测试
+        client.put(
+            "/api/admin/settings",
+            params={"pwd": "admin"},
+            json={"announcement": "", "announcement_enabled": True},
+        )
+
         step("静态页")
         for page in ["/", "/result.html", "/order.html", "/admin.html"]:
             print(page, client.get(page).status_code)

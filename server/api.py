@@ -8,8 +8,8 @@ from sqlalchemy import func, or_, select
 from . import payment, upstream
 from .config import settings
 from .db import get_db
-from .models import Order, Payment, Product
-from .schemas import OrderCreate, PayRequest, ProductIn, QueryRequest
+from .models import KVSetting, Order, Payment, Product
+from .schemas import OrderCreate, PayRequest, ProductIn, QueryRequest, SettingsIn
 
 router = APIRouter(prefix="/api")
 
@@ -447,3 +447,46 @@ async def admin_order_detail(order_id: str, db=Depends(get_db)):
         "paid_at": order.paid_at,
         "updated_at": order.updated_at,
     }
+
+
+# ---------- 设置（kv_settings） ----------
+
+
+async def _read_settings(db) -> dict:
+    rows = (await db.scalars(select(KVSetting))).all()
+    kv = {row.key: row.value for row in rows}
+    return {
+        "announcement": kv.get("announcement", ""),
+        "announcement_enabled": kv.get("announcement_enabled", "1") != "0",
+    }
+
+
+async def _write_setting(db, key: str, value: str):
+    row = await db.get(KVSetting, key)
+    if row:
+        row.value = value
+    else:
+        db.add(KVSetting(key=key, value=value))
+
+
+@router.get("/settings")
+async def public_settings(db=Depends(get_db)):
+    """前台读取公告等公开设置。"""
+    data = await _read_settings(db)
+    return {
+        "announcement": data["announcement"],
+        "announcement_enabled": data["announcement_enabled"],
+    }
+
+
+@router.get("/admin/settings", dependencies=[Depends(_require_admin)])
+async def admin_get_settings(db=Depends(get_db)):
+    return await _read_settings(db)
+
+
+@router.put("/admin/settings", dependencies=[Depends(_require_admin)])
+async def admin_update_settings(req: SettingsIn, db=Depends(get_db)):
+    await _write_setting(db, "announcement", req.announcement.strip())
+    await _write_setting(db, "announcement_enabled", "1" if req.announcement_enabled else "0")
+    await db.commit()
+    return await _read_settings(db)

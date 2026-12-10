@@ -58,7 +58,6 @@ class Order(Base):
 
 class Payment(Base):
     __tablename__ = "payments"
-
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     out_trade_no: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     order_id: Mapped[str] = mapped_column(String(32), ForeignKey("orders.id"), nullable=False, index=True)
@@ -69,3 +68,15 @@ class Payment(Base):
     notify_raw: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class KVSetting(Base):
+    """通用键值配置，公告等可扩展的后台设置都放这里。"""
+
+    __tablename__ = "kv_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )

@@ -1,6 +1,6 @@
 export const STATUS_TEXT = {
   unpaid: "待支付",
-  paid: "已支付，正在提交上游…",
+  paid: "已支付，正在提交…",
   submitted: "已提交，处理中",
   failed: "下单失败",
 };
@@ -25,7 +25,7 @@ export function allFinished(upstreamOrders) {
 /** 订单整体状态文案：上游全部结束就优先显示「上游已结束」。 */
 export function orderStatusText(order) {
   if (!order) return "";
-  if (allFinished(order.upstream_orders)) return "上游已结束";
+  if (allFinished(order.upstream_orders)) return "已结束";
   return STATUS_TEXT[order.status] || order.status || "";
 }
 

@@ -121,6 +121,8 @@ shop/
 | PUT/DELETE | `/api/admin/products/{id}?pwd=xxx` | 修改 / 删除 |
 | GET | `/api/admin/orders?pwd=xxx` | 订单分页列表：`page` / `size` / `q`（订单号、账号、学校模糊）/ `status` |
 | GET | `/api/admin/orders/{id}?pwd=xxx` | 订单详情（本地快照，含平台 ID、密码、支付时间） |
+| GET | `/api/settings` | 前台公开设置（公告） |
+| GET/PUT | `/api/admin/settings?pwd=xxx` | 读取 / 保存设置 |
 
 `admin.html`：
 
@@ -128,6 +130,21 @@ shop/
 - 没带 `pwd` 时页面显示一个密码输入框，提交后 `location.search = '?pwd=' + encodeURIComponent(v)`，刷新仍有效。
 - 密码会出现在浏览器历史和访问日志里，按约定接受。
 - 两个页签：商品管理（增删改查）、订单查看（分页 + 关键字 + 状态筛选，只读本地库，不请求上游）。
+
+## 设置与公告
+
+配置统一存 `kv_settings` 表（`key` 主键 + `value` 文本 + `updated_at`），方便以后加新配置项：
+
+| key | 含义 | 默认 |
+|---|---|---|
+| `announcement` | 公告正文 | 空 |
+| `announcement_enabled` | 是否在首页显示（`"1"` / `"0"`） | `"1"` |
+
+- `GET /api/settings`（公开）：返回 `{announcement, announcement_enabled}`，公告为空或开关关闭时前台不渲染
+- `GET/PUT /api/admin/settings`：后台读取 / 保存，PUT 用 `SettingsIn` 接收扁平字段
+- 新增配置项时：`SettingsIn` 加字段、`_read_settings` / `admin_update_settings` 各加一行写入，不用改表结构
+- 后台「设置」页签：开关 + 文本域（300 字上限，带字数统计）+ 前台预览 + 未改动时保存按钮置灰
+- 首页公告显示在标题下方，琥珀色提示条，可单次关闭（不持久化）
 
 ### 支付平台回调
 

@@ -40,7 +40,7 @@ const isUpstreamDone = (item) => isFinished(item);
     </div>
 
     <div v-if="(order.upstream_orders || []).length" class="mt-3.5 text-[13px]">
-      <div class="muted mb-1.5">上游订单进度</div>
+      <div class="muted mb-1.5">订单进度</div>
       <div
         v-for="(item, index) in order.upstream_orders"
         :key="item.id || index"

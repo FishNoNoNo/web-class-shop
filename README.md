@@ -50,7 +50,7 @@ cd ..
 
 打开 http://localhost:8000 。
 
-管理页：http://localhost:8000/admin.html?pwd=你的密码（商品管理 / 订单查看）
+管理页：http://localhost:8000/admin.html?pwd=你的密码（商品管理 / 订单查看 / 设置）
 
 ### 前端开发
 
@@ -93,13 +93,29 @@ pnpm dev        # http://localhost:5173 ，/api 与 /pay 已代理到 8000
 
 `result.html` 只用于支付完成回跳：展示单个订单、可手动刷新，不轮询；打开时会把该单补进本机订单。
 
+## 公告
+
+后台「设置」页签配置，存 `kv_settings` 表：
+
+- 公告显示在首页标题下方，琥珀色提示条，用户可单次关闭
+- 开关关掉或内容留空时前台不显示
+- 前台通过公开接口 `GET /api/settings` 读取
+
 ## 数据库
 
-SQLite，三张表：
+SQLite，四张表：
 
 - `products`：商品（含上游平台 ID `platform_cid`、单价）
 - `orders`：订单快照（课程 JSON、上游 add/chadan 原始返回、状态 `unpaid/paid/submitted/failed`）
 - `payments`：支付记录（每次发起支付一条，`out_trade_no` 唯一）
+- `kv_settings`：通用键值配置（`key` 主键 + `value` 文本），公告等后台设置存这里，加新配置项不用改表
+
+目前 `kv_settings` 里的键：
+
+| key | 含义 |
+|---|---|
+| `announcement` | 首页公告正文 |
+| `announcement_enabled` | 是否显示公告（`"1"` / `"0"`） |
 
 改表后：
 

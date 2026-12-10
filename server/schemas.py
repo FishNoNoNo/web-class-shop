@@ -31,3 +31,10 @@ class ProductIn(BaseModel):
     price_cents: int = Field(ge=0)
     description: str = ""
     enabled: bool = True
+
+
+class SettingsIn(BaseModel):
+    """后台设置：扁平 KV，双方都只认识已知键，未知键忽略。"""
+
+    announcement: str = ""
+    announcement_enabled: bool = True
