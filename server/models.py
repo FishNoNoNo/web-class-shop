@@ -28,7 +28,7 @@ class Order(Base):
     product_id: Mapped[int] = mapped_column(Integer, nullable=False)
     product_name: Mapped[str] = mapped_column(String(100), nullable=False)
     platform_cid: Mapped[str] = mapped_column(String(50), nullable=False)
-    school: Mapped[str] = mapped_column(String(100), nullable=False)
+    school: Mapped[str | None] = mapped_column(String(100), nullable=True)
     account: Mapped[str] = mapped_column(String(100), nullable=False)
     password: Mapped[str] = mapped_column(String(100), nullable=False)
     courses: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

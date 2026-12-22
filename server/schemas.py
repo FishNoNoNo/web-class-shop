@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -12,7 +14,7 @@ class Course(BaseModel):
 
 class QueryRequest(BaseModel):
     product_id: int
-    school: str
+    school: Optional[str] = ""
     account: str
     password: str
 

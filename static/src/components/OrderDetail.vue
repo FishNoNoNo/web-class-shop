@@ -23,7 +23,7 @@ const isUpstreamDone = (item) => isFinished(item);
       <dt class="text-muted">商品</dt>
       <dd class="break-all">{{ order.product_name }}</dd>
       <dt class="text-muted">学校</dt>
-      <dd class="break-all">{{ order.school }}</dd>
+      <dd class="break-all">{{ order.school || "—" }}</dd>
       <dt class="text-muted">账号</dt>
       <dd class="break-all">{{ order.account }}</dd>
       <dt class="text-muted">金额</dt>

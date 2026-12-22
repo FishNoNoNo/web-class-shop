@@ -62,7 +62,7 @@ async def query_courses(platform, school, user, password):
     return await _call(
         "get",
         platform=platform,
-        school=school,
+        school=school if school else " ",
         user=user,
         **{"pass": password},
     )
@@ -72,7 +72,7 @@ async def create_orders(platform, school, user, password, kcname, kcid="", score
     """act=add：原样返回上游响应（id 为逗号分隔的上游订单号）。"""
     params = {
         "platform": platform,
-        "school": school,
+        "school": school if school else " ",
         "user": user,
         "pass": password,
         "kcname": kcname,

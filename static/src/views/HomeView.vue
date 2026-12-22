@@ -63,8 +63,8 @@ function coursesFrom(raw) {
 
 async function queryCourses() {
   if (!product.value) return toast("请先选择商品", false);
-  if (!info.school || !info.account || !info.password) {
-    return toast("请填写完整信息", false);
+  if (!info.account || !info.password) {
+    return toast("请填写账号和密码", false);
   }
 
   querying.value = true;
@@ -241,7 +241,7 @@ loadNotice();
             v-model.trim="info.school"
             type="text"
             class="text-input"
-            placeholder="如：某某大学"
+            placeholder="如：某某大学（选填）"
             autocomplete="off"
           />
         </label>

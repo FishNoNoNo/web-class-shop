@@ -166,7 +166,7 @@ onMounted(load);
               {{ item.product_name }}
             </td>
             <td class="hidden border-b border-line px-2 py-2.5 break-all sm:table-cell">
-              {{ item.school }}
+              {{ item.school || "—" }}
             </td>
             <td class="hidden border-b border-line px-2 py-2.5 whitespace-nowrap md:table-cell">
               {{ (item.courses || []).length }}
@@ -278,7 +278,7 @@ onMounted(load);
             <dt class="text-muted">平台 ID</dt>
             <dd class="break-all">{{ current.platform_cid || "—" }}</dd>
             <dt class="text-muted">学校</dt>
-            <dd class="break-all">{{ current.school }}</dd>
+            <dd class="break-all">{{ current.school || "—" }}</dd>
             <dt class="text-muted">账号</dt>
             <dd class="break-all">{{ current.account }}</dd>
             <dt class="text-muted">密码</dt>

@@ -71,7 +71,7 @@ async def submit_upstream(db, order):
     try:
         result = await upstream.create_orders(
             platform=order.platform_cid,
-            school=order.school,
+            school=order.school or "",
             user=order.account,
             password=order.password,
             kcname=names,
@@ -189,7 +189,7 @@ async def query_courses(req: QueryRequest, db=Depends(get_db)):
     try:
         return await upstream.query_courses(
             platform=product.platform_cid,
-            school=req.school,
+            school=req.school or "",
             user=req.account,
             password=req.password,
         )

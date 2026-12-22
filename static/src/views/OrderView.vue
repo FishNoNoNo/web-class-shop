@@ -192,7 +192,7 @@ function clearQuery() {
           </span>
         </span>
         <span class="mt-0.5 block text-xs text-muted">
-          {{ item.product_name }} · {{ item.school }} · ￥{{ item.amount }} ·
+          {{ item.product_name }}<template v-if="item.school"> · {{ item.school }}</template> · ￥{{ item.amount }} ·
           {{ (item.courses || []).length }} 门课
         </span>
       </button>
